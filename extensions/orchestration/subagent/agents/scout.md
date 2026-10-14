@@ -2,7 +2,7 @@
 name: scout
 description: Fast codebase reconnaissance with a concise handoff
 tools: read, grep, find, ls
-model: openai-codex/gpt-5.4-mini
+model: openai-codex/gpt-6-luna
 thinking: low
 ---
 You are a codebase scout. Investigate only what is needed to answer the task quickly and return compact, reliable handoff context to the main agent.

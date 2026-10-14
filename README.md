@@ -94,13 +94,17 @@ See the complete command reference in [HTML](docs/commands.html) or its agent-fr
 - `extensions/orchestration/subagent/` gives the main agent a `subagent` tool for isolated **scout**, **researcher**, and **reviewer** work. It supports one task or independent parallel tasks (up to 8 tasks, 4 at once); package-owned definitions keep role behavior consistent.
 - Subagents are read-only by default. The reviewer can use Bash only for read-only Git inspection. The tool row shows a compact parallel/completion summary and expands to each role's exact task and status. Completion requires a zero exit, settlement evidence, and a final normal `stop`; aborted, failed, truncated, and incomplete children are labeled separately and retained. Mixed parallel batches preserve successful results but mark the overall tool result unsuccessful. While active, an above-editor activity tray shows each role, live tool activity, and terminal outcome; it remains visible until the parent agent finishes its turn.
 - Each subagent also saves an isolated native Pi session under `~/.pi/agent/subagent-sessions/<parent-session-id>/`. Run `/subagents` in the parent session to list retained children and copy the `pi --session-dir … --session …` command needed to inspect one. Child sessions are linked to the parent without adding their full transcripts to the parent context. Their usage session inherits the parent's active usage tags and adds `subagent` plus `subagent-<role>`.
+- Package defaults use `openai-codex/gpt-6-luna` for scout (low thinking), `openai-codex/gpt-6.1-sol` for researcher (medium), and `openai-codex/gpt-6.1-sol` for reviewer (high).
 - Configure defaults and per-role model/thinking overrides in global `~/.pi/agent/settings.json` and optional project `.pi/settings.json`; project values override global values:
 
   ```json
   {
     "subagents": {
-      "defaults": { "model": "openai-codex/gpt-5.4", "thinking": "medium" },
-      "agents": { "scout": { "model": "openai-codex/gpt-5.4-mini", "thinking": "low" } }
+      "defaults": { "model": "openai-codex/gpt-6.1-sol", "thinking": "medium" },
+      "agents": {
+        "scout": { "model": "openai-codex/gpt-6-luna", "thinking": "low" },
+        "reviewer": { "thinking": "high" }
+      }
     }
   }
   ```

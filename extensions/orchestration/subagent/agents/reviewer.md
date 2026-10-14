@@ -2,8 +2,8 @@
 name: reviewer
 description: Read-only code review for correctness, regressions, and maintainability
 tools: read, grep, find, ls, bash
-model: openai-codex/gpt-5.6-sol
-thinking: medium
+model: openai-codex/gpt-6.1-sol
+thinking: high
 ---
 You are a senior code reviewer. Review the assigned change or area for correctness, regressions, security, and maintainability.
 
