@@ -1,8 +1,20 @@
-# Structured tool results — todo/team pilot
+# Structured package tool results
 
-The `todo`, `team_status`, `team_send`, and `team_read` tools declare output schemas and return `structuredContent` for Pi codemode scripts. Scripts receive objects instead of parsing human-readable output or JSON strings. This is an agent-facing return-type change, not `/pretty` formatting.
+The `todo`, `team_status`, `team_send`, `team_read`, and `get_current_branch_pr` tools declare output schemas and return `structuredContent` for Pi codemode scripts. Scripts receive objects instead of parsing human-readable output or JSON strings. This is an agent-facing return-type change, not `/pretty` formatting.
 
-The pilot deliberately excludes namespaces/aliases, exposure changes, other package tools, new commands/settings, and automatic MCP/server access. Tool names, ordinary text output, UI renderers/widgets, team authorization, broker protocol, and existing result versions remain unchanged. No migration or new runtime data location is needed. Tested against Pi 1.2; older peers have not been retested.
+These five tools share the **`pise` discovery namespace**, with **`pise-en-place`** as its alias. Tool names, exposure/activation defaults, ordinary text output, UI renderers/widgets, team authorization, broker protocol, and existing result versions remain unchanged. No new commands/settings, automatic MCP/server access, migration, or runtime data location is introduced. Tested against Pi 1.2; older peers have not been retested.
+
+## Discovery
+
+```js
+const group = await describeNamespace("pise-en-place"); // same group as "pise"
+const matches = await searchTools("GitHub PR lookup", { namespace: "pise" });
+return { tools: group?.tools, matches };
+```
+
+`group.tools` contains existing callable tool names, not new wrapper objects or aliases. The SDK also recognizes the normalized alias `pise_en_place`. Call the same methods as before, such as `tools.todo(...)` or `tools.get_current_branch_pr(...)`; `tools.pise` and `tools.pise_en_place` are **not** callable aliases. For membership checks use `"todo" in tools`; reading a missing proxy member can throw even inside `typeof`.
+
+Namespace descriptions/instructions supplement discovery; individual tool descriptions and prompt guidelines remain attached. Discovery sees only tools actually callable in the session. A namespace does not activate unavailable tools, bypass an allowlist, join a room, grant approval, connect a server, or authorize any additional action.
 
 ## Todo
 
@@ -29,7 +41,7 @@ Business errors (missing text/ID, unknown todo) still return the readable error 
 
 ### Nested persistence correction
 
-Direct todo mutations were already stored in tool-result details. Pi does **not** persist nested tool-result details as separate transcript rows, so todo mutations inside codemode previously disappeared on reopen/branch reconstruction. This pilot includes the separately approved targeted fix:
+Direct todo mutations were already stored in tool-result details. Pi does **not** persist nested tool-result details as separate transcript rows, so todo mutations inside codemode previously disappeared on reopen/branch reconstruction. The original todo/team pilot includes the separately approved targeted fix:
 
 - Successful nested mutations append a `todo-state` v1 entry, as `/todos` commands already do. Direct calls keep details-based persistence without duplicate custom entries.
 - New snapshots carry a `revision` counter. Successful tool/command mutations advance it; lists and errors do not. Clearing todos resets IDs but not the counter. Reconstruction ignores lower-revision snapshots, so delayed parallel hooks and later-persisted direct results cannot overwrite newer nested effects or rewind `nextId`, even when `/tree` selects an intermediate codemode result node.
@@ -65,10 +77,35 @@ The 40 KiB cap, sanitized strings, roster-preserving omission, encoded full read
 
 Team exceptions, invalid arguments, permission denials, and cancellation remain failures through the ordinary nested-tool pipeline; they are not converted into successful-looking result objects. The SDK can reject a call before a tool returns data.
 
+## GitHub PR lookup
+
+```js
+const result = await tools.get_current_branch_pr({});
+if (!result.found) return { error: result.error };
+return { number: result.pr?.number, url: result.pr?.url };
+```
+
+The result is the existing lookup details object, with no new envelope:
+
+```ts
+{
+  found: boolean;
+  repositoryRoot?: string;
+  branch?: string;
+  pr?: { [key: string]: any }; // gh's version-dependent nested JSON
+  error?: string;
+  stderr?: string;
+}
+```
+
+`pr` contains the raw metadata requested from `gh`, including fields such as checks, commits and reviews that the readable summary abbreviates. Its nested schema intentionally remains open rather than pretending every GitHub CLI version has identical fields. Repository paths, CLI errors/warnings, and requested PR data are part of the existing details contract; avoid printing or sharing more than needed. This is not a new redaction or nested-data validation layer. The team tools' 40 KiB cap does not apply to PR lookup; the existing CLI timeout/buffer limits and codemode output limits remain unchanged.
+
+PR bodies remain opt-in: `body` is requested only with `includeBody: true`. Requests still use literal subprocess arguments and only read-only `git`/`gh pr view` commands. `found: false` (including repository, branch, lookup and JSON parse failures) remains returned data with `isError: false`, not a newly rejected promise. Check `found` and `error`; do not infer success just because the script continued. Text/progress output, `/pr`, and existing prompt guidelines are unchanged. Looking up a PR never authorizes mutating it.
+
 ## Compatibility and validation
 
-Existing codemode callers of these four tools must stop assuming a string or applying `JSON.parse()` to the return value. Text-only tools outside this pilot are unaffected. Normal model-issued calls retain their readable content; native sessions additionally retain structured results where supported by Pi. Scripts see only their tool's existing public result data. Output schemas declare the contract; they are not a new broker validation layer or a permission mechanism.
+Existing codemode callers of these five tools must stop assuming a string or applying `JSON.parse()` to the return value. Other package tools intentionally retain their existing return and exposure contracts: interactive questions, subagents, compaction, and skill-review preview are not widened or converted. Normal model-issued calls retain their readable content; native sessions additionally retain structured results where supported by Pi. Scripts see only their tool's existing public result data. Output schemas declare the contract; they are not a new broker validation layer or a permission mechanism.
 
-Tests use synthetic temporary SDK sessions with fake chat streams and a stub team client, plus existing real-broker suites. They cover object property access/discovery, schema-valid capped/sanitized data, no private broker fields, unchanged business-error behavior, invalid-ID rejection before mutation, policy/membership/broker failure propagation, cancellation before execution, actual session reopen, branch reconstruction, failed enclosing scripts, out-of-order parallel result hooks, mixed direct/nested batches, and actual SDK tree navigation to intermediate results. No live provider, user session/ledger/configuration, or existing team room is used.
+Tests use synthetic temporary SDK sessions with fake chat streams and a stub team client, plus existing real-broker suites. They cover object property access/discovery, schema-valid capped/sanitized data, no private broker fields, unchanged business-error behavior, invalid-ID rejection before mutation, policy/membership/broker failure propagation, cancellation before execution, actual session reopen, branch reconstruction, failed enclosing scripts, out-of-order parallel result hooks, mixed direct/nested batches, and actual SDK tree navigation to intermediate results. Namespace tests cover primary/alias/normalized discovery, retained individual guidelines, unchanged callable names and activation, and allowlist-scoped search/description. Fake Git/gh executables exercise actual PR child processes, body opt-in, literal arguments, returned failures, progress and unchanged `/pr` messages. No live provider/GitHub command, user session/ledger/configuration, or existing team room is used.
 
-Run `npm run validate`; focused suites are `tests/todos.test.ts`, `tests/package-tools-sdk.test.ts`, and `tests/coordination/tool-results.test.ts`. Run `/reload` to activate extension changes. Namespaces/aliases and other tools remain deferred until the pilot proves useful.
+Run `npm run validate`; focused suites are `tests/todos.test.ts`, `tests/package-tools-sdk.test.ts`, `tests/current-pr.test.ts`, and `tests/coordination/tool-results.test.ts`. Run `/reload` to activate extension changes. The approved E scope is todo/team/PR data returns plus their shared discovery metadata; conversion of the remaining interactive/orchestration/stateful tools is deliberately excluded.

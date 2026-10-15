@@ -15,6 +15,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
+import { PISE_TOOL_NAMESPACE } from "../../src/shared/tool-namespace.ts";
 
 type TodoAction = "list" | "add" | "done" | "undone" | "toggle" | "edit" | "remove" | "clear";
 
@@ -322,6 +323,7 @@ export default function todosExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "todo",
 		label: "Todo",
+		namespace: PISE_TOOL_NAMESPACE,
 		description: "Manage the session-scoped todo list shown in the TUI. Actions: list, add, done, undone, toggle, edit, remove, clear.",
 		promptSnippet: "Manage the shared session todo list visible in the TUI",
 		promptGuidelines: [

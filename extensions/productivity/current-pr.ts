@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { Type, type Static } from "typebox";
+import { PISE_TOOL_NAMESPACE } from "../../src/shared/tool-namespace.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -20,14 +21,18 @@ type CommandResult = {
 	stderr: string;
 };
 
-type PrLookup = {
-	found: boolean;
-	repositoryRoot?: string;
-	branch?: string;
-	pr?: Record<string, unknown>;
-	error?: string;
-	stderr?: string;
-};
+// Keep the existing lookup DTO, including gh's version-dependent nested PR data.
+// This is a declaration for programmatic callers, not a new CLI validation layer.
+const PR_OUTPUT = Type.Object({
+	found: Type.Boolean(),
+	repositoryRoot: Type.Optional(Type.String()),
+	branch: Type.Optional(Type.String()),
+	pr: Type.Optional(Type.Record(Type.String(), Type.Any())),
+	error: Type.Optional(Type.String()),
+	stderr: Type.Optional(Type.String()),
+}, { additionalProperties: false });
+
+type PrLookup = Static<typeof PR_OUTPUT>;
 
 async function run(command: string, args: string[], cwd: string): Promise<CommandResult> {
 	const { stdout, stderr } = await execFileAsync(command, args, {
@@ -196,6 +201,8 @@ export default function currentPrExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "get_current_branch_pr",
 		label: "Current Branch PR",
+		namespace: PISE_TOOL_NAMESPACE,
+		outputSchema: PR_OUTPUT,
 		description: "Find the GitHub pull request associated with the current git branch using gh.",
 		promptSnippet: "Find the GitHub pull request for the current git branch without asking the user to paste it.",
 		promptGuidelines: [
@@ -209,6 +216,7 @@ export default function currentPrExtension(pi: ExtensionAPI) {
 			return {
 				content: [{ type: "text", text: formatPr(lookup) }],
 				details: lookup,
+				structuredContent: lookup,
 				isError: false,
 			};
 		},
