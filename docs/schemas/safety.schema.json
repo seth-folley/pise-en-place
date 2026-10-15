@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pise-en-place:schemas:safety",
+  "title": "Pise read-only safety roots",
+  "description": "Editor aid only, not permission or a path-safety check. Runtime independently normalizes paths, restricts roots to the current home directory, and still gates mutations.",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "readOnlyPaths": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "description": "Home-contained paths; portable examples use $HOME or ~. Runtime rejects unsupported or out-of-home paths." }
+  },
+  "required": ["version", "readOnlyPaths"],
+  "additionalProperties": false
+}

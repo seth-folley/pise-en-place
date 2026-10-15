@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pise-en-place:schemas:skill-eval-review-rubric",
+  "type": "object",
+  "required": ["version", "objective"],
+  "properties": {
+    "version": { "type": "number", "const": 1 },
+    "objective": { "type": "string", "minLength": 1 },
+    "sharedExpectations": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 },
+    "variants": {
+      "type": "object",
+      "patternProperties": { "^.*$": {
+        "type": "object",
+        "required": ["expected"],
+        "properties": {
+          "expected": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 },
+          "prohibited": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 },
+          "evidenceHints": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 }
+        },
+        "additionalProperties": false
+      } },
+      "minProperties": 1
+    }
+  },
+  "additionalProperties": false
+}

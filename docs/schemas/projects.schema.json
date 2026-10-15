@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pise-en-place:schemas:projects",
+  "title": "Pise private project guidance",
+  "description": "projects.json keyed by normalized project ID. This schema does not check project detection, path expansion, file existence, or guidance content.",
+  "type": "object",
+  "properties": { "$schema": { "type": "string" } },
+  "additionalProperties": {
+    "type": "object",
+    "properties": { "additional_guidance": { "type": "string", "pattern": "\\S", "description": "Private guidance path; prefer absolute or ~-prefixed paths." } },
+    "additionalProperties": false
+  }
+}

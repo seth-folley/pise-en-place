@@ -91,6 +91,8 @@ A workspace may override the project identity and/or branch for newly recorded u
 
 Both `project.gitRemote` and `project.gitBranch` are optional. `gitRemote` is normalized and used as the normal project grouping key; the display name continues to be derived from it. Omitted values retain the Git-derived value. `tags` is an optional array of non-empty default tags. Defaults are combined with active session tags. The config affects only new ledger records and does not change the working directory or local Git metadata recorded with them.
 
+For optional editor validation of `.pi/usage.json`, use `docs/schemas/usage.schema.json`; see [configuration schemas](configuration-validation.md). Workspace writers retain known fields only, so use an editor association if a writer manages the file. Runtime attribution, normalization, and fallback behavior are unchanged.
+
 ## OpenAI Codex subscription limits
 
 When Pi has an `openai-codex` OAuth login, the usage extension can fetch the account's current subscription limits on demand:

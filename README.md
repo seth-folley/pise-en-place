@@ -20,6 +20,8 @@ pi install -l /absolute/path/to/pise-en-place
 
 After changing extension code in an active Pi session, run Pi's `/reload` command.
 
+For editor validation/completion, see [configuration schemas](docs/configuration-validation.md): published Pi settings/models/keybindings references plus shipped schemas for Pise configuration and eval inputs. These are editor/CI aids; runtime defaults, error policies, permissions, and user files are unchanged.
+
 ## What's included
 
 See the complete command reference in [HTML](docs/commands.html) or its agent-friendly [Markdown source](docs/commands.md) for syntax, behavior, persistence, prerequisites, and side effects of every slash command provided by this package.

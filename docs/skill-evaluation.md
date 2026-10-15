@@ -1,5 +1,7 @@
 # Skill evaluation
 
+Optional editor schemas for eval YAML and authored reviewer sidecars are shipped under `docs/schemas/`, exported from the existing runtime TypeBox definitions. See [configuration schemas](configuration-validation.md) for template annotations, copied-file paths, offline checks, and limits. Existing strict parsing and `/skill-eval validate` remain authoritative.
+
 The skill-evaluation extension validates and runs one configured Pi agent sequentially across prompt variants.
 
 ```text

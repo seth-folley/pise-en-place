@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../../../docs/schemas/skill-eval.schema.json
 version: 1
 name: replace-with-eval-name
 workspace: ../path/to/workspace

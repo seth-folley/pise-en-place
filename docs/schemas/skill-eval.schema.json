@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pise-en-place:schemas:skill-eval",
+  "type": "object",
+  "required": ["version", "name", "workspace", "agent", "variants"],
+  "properties": {
+    "version": { "type": "number", "const": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "workspace": { "type": "string", "minLength": 1 },
+    "agent": {
+      "type": "object",
+      "required": ["harness", "model"],
+      "properties": {
+        "harness": { "type": "string", "const": "pi" },
+        "model": { "type": "string", "minLength": 1 },
+        "thinking": { "anyOf": [
+          { "type": "string", "const": "off" }, { "type": "string", "const": "minimal" },
+          { "type": "string", "const": "low" }, { "type": "string", "const": "medium" },
+          { "type": "string", "const": "high" }, { "type": "string", "const": "xhigh" }, { "type": "string", "const": "max" }
+        ] },
+        "tools": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "uniqueItems": true }
+      },
+      "additionalProperties": false
+    },
+    "replacements": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["source", "target"],
+        "properties": { "source": { "type": "string", "minLength": 1 }, "target": { "type": "string", "minLength": 1 } },
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "removals": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "uniqueItems": true },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "timeoutSeconds": { "type": "integer", "minimum": 1 },
+        "onTimeout": { "anyOf": [{ "type": "string", "const": "stop" }, { "type": "string", "const": "continue" }, { "type": "string", "const": "retry" }] },
+        "maxRetries": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "dialogs": { "anyOf": [{ "type": "string", "const": "interactive" }, { "type": "string", "const": "auto-reject" }] },
+    "variants": {
+      "type": "object",
+      "patternProperties": { "^.*$": {
+        "type": "object", "required": ["prompt"], "properties": { "prompt": { "type": "string", "minLength": 1 } }, "additionalProperties": false
+      } },
+      "minProperties": 1
+    }
+  },
+  "additionalProperties": false
+}

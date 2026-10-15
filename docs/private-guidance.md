@@ -14,6 +14,8 @@ Create `~/.pi/agent/projects.json` with a top-level object keyed by normalized G
 }
 ```
 
+For optional editor validation, select `docs/schemas/projects.schema.json` as described in [configuration schemas](configuration-validation.md). It checks structure only; it does not read guidance files or verify paths.
+
 ### Project key format
 
 The project key is a normalized Git remote origin URL, e.g. `github.com:owner/repo`. This is the same ID shown by the `/context` command.

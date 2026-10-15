@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pise-en-place:schemas:settings",
+  "title": "Pi settings with Pise additions",
+  "description": "Editor validation only. Pi settings plus contextFileFilter/subagents; unrelated extension keys remain permitted. Runtime merge/default/error policies are unchanged.",
+  "allOf": [{ "$ref": "https://pi.dev/schemas/settings.schema.json" }],
+  "type": "object",
+  "properties": {
+    "contextFileFilter": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "projects": { "type": "object", "additionalProperties": { "$ref": "#/$defs/projectRule" } }
+      },
+      "additionalProperties": false
+    },
+    "subagents": {
+      "type": "object",
+      "properties": {
+        "defaults": { "$ref": "#/$defs/modelConfig" },
+        "agents": { "type": "object", "additionalProperties": { "$ref": "#/$defs/modelConfig" } }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "modelConfig": {
+      "type": "object",
+      "properties": {
+        "model": { "type": "string", "pattern": "\\S", "description": "Model selector; availability and credentials are not checked by this schema." },
+        "thinking": { "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"] }
+      },
+      "additionalProperties": false
+    },
+    "projectRule": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "scope": { "enum": ["project", "paths"] },
+        "ignore": { "type": "array", "items": { "type": "string" } },
+        "skills": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "scope": { "const": "names" },
+            "ignore": { "type": "array", "items": { "type": "string" } }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

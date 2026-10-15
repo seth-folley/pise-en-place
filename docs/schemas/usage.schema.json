@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pise-en-place:schemas:usage",
+  "title": "Pise workspace usage attribution",
+  "description": ".pi/usage.json editor aid. Runtime normalizes project values and trims/deduplicates tags; workspace writers retain known fields only.",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "project": {
+      "type": "object",
+      "properties": {
+        "gitRemote": { "type": "string", "pattern": "\\S" },
+        "gitBranch": { "type": "string", "pattern": "\\S" }
+      },
+      "additionalProperties": false
+    },
+    "tags": { "type": "array", "items": { "type": "string", "pattern": "\\S" } }
+  },
+  "required": ["version"],
+  "additionalProperties": false
+}

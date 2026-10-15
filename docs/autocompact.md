@@ -27,6 +27,8 @@ Configuration is saved atomically in `<agent-dir>/autocompact.json` (normally `~
 
 This is package-owned configuration, not Pi's `compaction` settings. It contains no conversation content. Settings load at session startup/reload and when `/autocompact` runs; other open sessions do not hot-reload changes. Invalid configuration disables this strategy on startup and is not silently overwritten.
 
+For optional editor validation, associate this file with `docs/schemas/autocompact.schema.json`; see [configuration schemas](configuration-validation.md). Commands rewrite known fields and can remove an inline `$schema`, so an editor association is preferable. Runtime validation and defaults are unchanged.
+
 ## Thresholds
 
 For the default ceiling on a sufficiently large model:
