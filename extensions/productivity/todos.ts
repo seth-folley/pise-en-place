@@ -7,14 +7,14 @@
  * - TUI widget above the editor
  *
  * State is reconstructed from the active session branch. Agent tool mutations are
- * stored in tool result details; user command mutations are stored as custom
- * session entries via pi.appendEntry().
+ * stored in tool result details; nested tool and user command mutations also use
+ * the existing custom todo-state entries via pi.appendEntry().
  */
 
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text, truncateToWidth } from "@earendil-works/pi-tui";
-import { Type } from "typebox";
+import { Type, type Static } from "typebox";
 
 type TodoAction = "list" | "add" | "done" | "undone" | "toggle" | "edit" | "remove" | "clear";
 
@@ -29,6 +29,7 @@ type TodoStateDetails = {
 	action: TodoAction;
 	todos: Todo[];
 	nextId: number;
+	revision?: number;
 	error?: string;
 };
 
@@ -46,16 +47,21 @@ const todoCustomType = "todo-state";
 
 const TodoParams = Type.Object({
 	action: StringEnum(["list", "add", "done", "undone", "toggle", "edit", "remove", "clear"] as const),
-	id: Type.Optional(Type.Number({ description: "Todo ID for done, undone, toggle, edit, or remove" })),
+	id: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER, description: "Positive integer todo ID for done, undone, toggle, edit, or remove" })),
 	text: Type.Optional(Type.String({ description: "Todo text for add or edit" })),
 });
 
+const TodoOutput = Type.Object({
+	version: Type.Literal(1),
+	action: StringEnum(["list", "add", "done", "undone", "toggle", "edit", "remove", "clear"] as const),
+	todos: Type.Array(Type.Object({ id: Type.Integer({ minimum: 1 }), text: Type.String(), done: Type.Boolean() }, { additionalProperties: false })),
+	nextId: Type.Integer({ minimum: 1 }),
+	revision: Type.Optional(Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
+	error: Type.Optional(Type.String()),
+}, { additionalProperties: false });
+
 function cloneTodos(todos: Todo[]): Todo[] {
 	return todos.map((todo) => ({ ...todo }));
-}
-
-function makeDetails(action: TodoAction, todos: Todo[], nextId: number, error?: string): TodoStateDetails {
-	return { version: 1, action, todos: cloneTodos(todos), nextId, error };
 }
 
 function formatTodoList(todos: Todo[]): string {
@@ -165,6 +171,11 @@ export default function todosExtension(pi: ExtensionAPI) {
 	let todos: Todo[] = [];
 	let nextId = 1;
 	let widgetVisible = true;
+	let revision = 0;
+
+	function makeDetails(action: TodoAction, todos: Todo[], nextId: number, error?: string): TodoStateDetails {
+		return { version: 1, action, todos: cloneTodos(todos), nextId, revision, error };
+	}
 
 	function updateWidget(ctx: ExtensionContext): void {
 		if (!ctx.hasUI) return;
@@ -194,13 +205,19 @@ export default function todosExtension(pi: ExtensionAPI) {
 	}
 
 	function applyState(details: TodoStateDetails): void {
+		const stamped = typeof details.revision === "number" && Number.isSafeInteger(details.revision) && details.revision >= 0;
+		if (stamped && details.revision! < revision) return;
 		todos = cloneTodos(details.todos);
 		nextId = details.nextId;
+		// Historical v1 snapshots have no revision: retain their entry-order replay
+		// and establish a baseline above which future successful mutations advance.
+		revision = stamped ? details.revision! : revision + 1;
 	}
 
 	function reconstructState(ctx: ExtensionContext): void {
 		todos = [];
 		nextId = 1;
+		revision = 0;
 
 		for (const entry of ctx.sessionManager.getBranch()) {
 			if (entry.type === "message") {
@@ -219,7 +236,7 @@ export default function todosExtension(pi: ExtensionAPI) {
 		}
 	}
 
-	function mutate(action: TodoAction, params: { id?: number; text?: string }): { message: string; details: TodoStateDetails } {
+	function applyMutation(action: TodoAction, params: { id?: number; text?: string }): { message: string; details: TodoStateDetails } {
 		switch (action) {
 			case "list":
 				return { message: formatTodoList(todos), details: makeDetails(action, todos, nextId) };
@@ -274,6 +291,12 @@ export default function todosExtension(pi: ExtensionAPI) {
 		}
 	}
 
+	function mutate(action: TodoAction, params: { id?: number; text?: string }) {
+		const result = applyMutation(action, params);
+		if (action !== "list" && !result.details.error) result.details.revision = ++revision;
+		return result;
+	}
+
 	pi.on("session_start", async (_event, ctx) => {
 		reconstructState(ctx);
 		updateWidget(ctx);
@@ -282,6 +305,18 @@ export default function todosExtension(pi: ExtensionAPI) {
 	pi.on("session_tree", async (_event, ctx) => {
 		reconstructState(ctx);
 		updateWidget(ctx);
+	});
+
+	// Nested results are not transcript entries. Preserve successful effects even if
+	// the outer script later fails, using the same branch-aware format as /todos.
+	pi.on("tool_result", event => {
+		if (event.toolName !== "todo" || !event.parentToolCallId || event.isError) return;
+		const details = event.details as TodoStateDetails | undefined;
+		if (details?.version === 1 && details.action !== "list" && !details.error) {
+			// Revisions order snapshots even when hooks/results are persisted out of
+			// execution order, including mixed direct/nested batches and /tree leaves.
+			pi.appendEntry(todoCustomType, details);
+		}
 	});
 
 	pi.registerTool({
@@ -293,11 +328,21 @@ export default function todosExtension(pi: ExtensionAPI) {
 			"Use the todo tool to track multi-step work, mark items done as they are completed, and keep the visible todo widget current.",
 		],
 		parameters: TodoParams,
+		outputSchema: TodoOutput,
+		prepareArguments(args) {
+			// Pi normally converts values to schema types (including truncating floats).
+			// Reject invalid raw IDs before that conversion can target a different todo.
+			if (args && typeof args === "object" && "id" in args && args.id !== undefined &&
+				(typeof args.id !== "number" || !Number.isSafeInteger(args.id) || args.id < 1)) {
+				throw new Error("Todo id must be a positive safe integer");
+			}
+			return args as Static<typeof TodoParams>;
+		},
 
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const { message, details } = mutate(params.action, { id: params.id, text: params.text });
 			updateWidget(ctx);
-			return { content: [{ type: "text", text: message }], details };
+			return { content: [{ type: "text", text: message }], details, structuredContent: details };
 		},
 
 		renderCall(args, theme) {

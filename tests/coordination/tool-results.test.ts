@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { Value } from "typebox/value";
+import { TeamReadOutput, TeamSendOutput, TeamStatusOutput } from "../../src/coordination/tool-result-schemas.ts";
 import type { Message, Page, Status } from "../../src/coordination/protocol.ts";
 import {
     ackToolResult,
@@ -36,11 +38,25 @@ function status(): Status {
 function parsed(result: ReturnType<typeof formatTeamToolResult>) {
     const value = JSON.parse(result.content[0].text);
     expect(value).toEqual(result.details);
+    expect(result.structuredContent).toBe(result.details);
+    expect(result.structuredContent).toEqual(value);
+    const schema = value.operation === "status" ? TeamStatusOutput : value.operation === "send" ? TeamSendOutput : TeamReadOutput;
+    expect(Value.Check(schema, result.structuredContent)).toBe(true);
     expect(value.schema).toBe(TEAM_TOOL_RESULT_SCHEMA);
     return value;
 }
 
 describe("versioned team tool results", () => {
+    it("declares tool-specific operations and does not permit private broker evidence", () => {
+        const output = formatTeamToolResult(sendToolResult(message(), "key")).structuredContent;
+        expect(Value.Check(TeamStatusOutput, output)).toBe(false);
+        expect(Value.Check(TeamReadOutput, output)).toBe(false);
+        expect(Value.Check(TeamSendOutput, { ...output, token: "PRIVATE" })).toBe(false);
+        if (output.operation === "send" && "message" in output) {
+            const leaked = { ...output, message: { ...output.message, body: "NOT_IN_SEND" } };
+            expect(Value.Check(TeamSendOutput, leaked)).toBe(false);
+        }
+    });
     it("reports durable send acceptance and coexisting conditions without internal delivery evidence", () => {
         const value = parsed(formatTeamToolResult(sendToolResult(message(), "stable-key")));
         expect(value).toMatchObject({

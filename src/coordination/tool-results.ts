@@ -197,10 +197,14 @@ export function ackToolResult(roomId: string, messageId: string): AckToolResult 
     };
 }
 
+// Mapped JSON shape avoids the SDK JsonValue index-signature restriction on
+// interfaces. Values below already pass through JSON serialization/sanitization.
+type JsonData<T> = T extends object ? { [K in keyof T]: JsonData<T[K]> } : T;
+
 function sanitized<T>(value: T): T {
     return JSON.parse(JSON.stringify(value, (_key, item) => typeof item === "string" ? safeText(item) : item)) as T;
 }
-export function formatTeamToolResult(result: TeamToolResult): { content: [{ type: "text"; text: string }]; details: TeamToolOutput } {
+export function formatTeamToolResult(result: TeamToolResult): { content: [{ type: "text"; text: string }]; details: TeamToolOutput; structuredContent: JsonData<TeamToolOutput> } {
     let details: TeamToolOutput = sanitized(result);
     let text = JSON.stringify(details);
     if (Buffer.byteLength(text) > MAX_TEAM_TOOL_RESULT_BYTES && result.operation === "status") {
@@ -245,5 +249,5 @@ export function formatTeamToolResult(result: TeamToolResult): { content: [{ type
         });
         text = JSON.stringify(details);
     }
-    return { content: [{ type: "text", text }], details };
+    return { content: [{ type: "text", text }], details, structuredContent: details };
 }
