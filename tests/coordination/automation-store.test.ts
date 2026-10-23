@@ -18,9 +18,9 @@ function setup() {
     const call = <T = unknown>(actor: WorkerActor, op: string, p: Params = {}) => store.dispatch(actor, op, { roomId: a.roomId, ...p }) as T;
     const send = (p: Params = {}) => call<Message>(app, "send", { idempotencyKey: `key-${key++}`, recipients: [b.participantId], type: "question", subject: "Question", body: "Need info", ...p });
     const reserve = () => call<Activation | null>(backend, "auto-reserve");
-    const finish = (batch: Activation, outcome = "complete") => {
+    const finish = (batch: Activation, outcome = "complete", providerError = false) => {
         call(backend, "auto-dispatch", { activationId: batch.id });
-        call(backend, "auto-finish", { activationId: batch.id, outcome, entries: batch.messages.map((m) => ({ messageId: m.id, entryId: `entry-${m.id}` })) });
+        call(backend, "auto-finish", { activationId: batch.id, outcome, providerError, entries: batch.messages.map((m) => ({ messageId: m.id, entryId: `entry-${m.id}` })) });
     };
     const control = (op: string, p: Params) => store.dispatch({ kind: "control" }, op, { roomId: a.roomId, ...p });
     return { a, b, call, send, reserve, finish, control, get store() { return store; }, get app() { return app; }, get backend() { return backend; },
@@ -47,6 +47,35 @@ describe("durable automatic activation policy", () => {
         expect(s.reserve()).toBeNull(); // Answered question is retired before insertion.
         const courtesy = s.call<Message>(s.app, "send", { idempotencyKey: "thanks", recipients: [s.b.participantId], type: "reply", threadId: q.thread_id, replyTo: r.id, body: "Thanks" });
         expect(courtesy.id).toBeTruthy(); expect(s.reserve()).toBeNull();
+    });
+    it("progress preserves the request; completion handoffs wake even after an early answer and retire only the sender's obligation", () => {
+        const s = setup(), q = s.send(); s.finish(s.reserve()!);
+        const sendBack = (type: string, extra: Params = {}) => s.call<Message>(s.backend, "send", { idempotencyKey: Math.random().toString(), recipients: [s.a.participantId], type, threadId: q.thread_id, replyTo: q.id, body: "Update", ...extra });
+        const progress = sendBack("status");
+        expect(progress.deliveries[0].wake).toEqual({ eligible: false, reason: "informational" });
+        expect(s.call(s.app, "auto-reserve")).toBeNull();
+        expect(s.call<Message>(s.app, "read", { messageId: q.id }).deliveries[0].obligation).toBe("open");
+        const earlyAnswer = sendBack("reply");
+        expect(earlyAnswer.deliveries[0].wake).toEqual({ eligible: true, reason: "requested_reply" });
+        const completion = sendBack("handoff", { actionable: true });
+        const batch = s.call<Activation>(s.app, "auto-reserve");
+        expect(batch.messages.map(m => m.id)).toEqual([earlyAnswer.id, completion.id]);
+        expect(completion.deliveries[0].wake).toEqual({ eligible: true, reason: "actionable_handoff" });
+        expect(sendBack("reply").deliveries[0].wake).toEqual({ eligible: false, reason: "no_outstanding_request" });
+
+        const assignment = s.send({ type: "handoff", actionable: true }); s.finish(s.reserve()!);
+        s.call(s.backend, "send", { idempotencyKey: "complete-direct", recipients: [s.a.participantId], type: "handoff", actionable: true, threadId: assignment.thread_id, replyTo: assignment.id, body: "Please review completed work" });
+        expect(s.call<Message>(s.app, "read", { messageId: assignment.id }).deliveries[0].obligation).toBe("answered");
+    });
+    it("allows completion linked to an early answer read manually before automatic insertion, but not to a cancelled request", () => {
+        const s = setup(), assignment = s.send({ type: "handoff", actionable: true });
+        s.call(s.backend, "read", { messageId: assignment.id });
+        const reply = (type: string, key: string) => s.call<Message>(s.backend, "send", { idempotencyKey: key, recipients: [s.a.participantId], type, ...(type === "handoff" ? { actionable: true } : {}), threadId: assignment.thread_id, replyTo: assignment.id, body: "Continue existing work" });
+        reply("reply", "early");
+        expect(s.call<Message>(s.backend, "read", { messageId: assignment.id }).deliveries[0]).toMatchObject({ state: "cancelled", obligation: "answered" });
+        expect(reply("handoff", "completed").deliveries[0].wake.eligible).toBe(true);
+        const cancelled = s.send(); s.control("cancel", { messageId: cancelled.id, participantId: s.b.participantId });
+        expect(() => s.call(s.backend, "send", { idempotencyKey: "cancelled-completion", recipients: [s.a.participantId], type: "handoff", actionable: true, threadId: cancelled.thread_id, replyTo: cancelled.id, body: "Completed" })).toThrow(/cancelled\/reassigned/);
     });
     it("allows an established thread to continue beyond four activations across restart", () => {
         const s = setup(); let threadId: string | undefined;
@@ -135,6 +164,56 @@ describe("durable automatic activation policy", () => {
         expect(s.reserve()).toBeNull();
         expect(s.call<Message>(s.backend, "read", { messageId: batch.messages[0].id }).deliveries[0].state).toBe("recorded");
     });
+    it("recovers a proven provider error using a matching checkpoint, without replaying or refunding the failed activation", () => {
+        const s = setup(), failed = s.send(); s.finish(s.reserve()!, "error", true);
+        const checkpoint = s.call<Params>(s.backend, "auto-recovery-checkpoint");
+        expect(checkpoint).toMatchObject({ generation: s.backend.generation });
+        const pending = s.send();
+        expect(s.call<Message>(s.app, "read", { messageId: pending.id }).deliveries[0]).toMatchObject({ wake: { eligible: true }, conditions: ["paused"] });
+        expect(s.call<Status>(s.app, "status")).toMatchObject({ attention: 1 });
+        expect(s.call<Status>(s.app, "status").participants.find(p => p.name === "backend")).toMatchObject({ eligiblePending: 1, pause_kind: "provider_error" });
+        expect(s.call(s.backend, "auto-recover", checkpoint)).toEqual({ resumed: true });
+        expect(s.reserve()!.messages.map(m => m.id)).toEqual([pending.id]);
+        expect(s.call<Message>(s.backend, "read", { messageId: failed.id }).deliveries[0].state).toBe("recorded");
+        expect(s.call<Status>(s.app, "status").automation.roomUsed).toBe(2);
+        expect(s.call(s.backend, "auto-recover", checkpoint)).toEqual({ resumed: false });
+    });
+    it.each(["local", "room"])("a newer %s pause/resume invalidates human recovery checkpoints", scope => {
+        const s = setup(); s.send(); s.finish(s.reserve()!, "error", true);
+        const checkpoint = s.call<Params>(s.backend, "auto-recovery-checkpoint");
+        s.control("pause", { ...(scope === "local" ? { participantId: s.b.participantId } : {}), paused: true });
+        if (scope === "room") s.control("pause", { paused: false });
+        expect(s.call(s.backend, "auto-recover", checkpoint)).toEqual({ resumed: false });
+        expect(s.call<Status>(s.app, "status").participants.find(p => p.name === "backend")?.paused).toBe(1);
+    });
+    it.each(["aborted", "unknown", "truncated", "missing", "manual"])("does not offer recovery for %s outcomes or recording uncertainty", reason => {
+        const s = setup(); s.send(); const batch = s.reserve()!;
+        s.call(s.backend, "auto-dispatch", { activationId: batch.id });
+        if (reason === "manual") s.control("pause", { participantId: s.b.participantId, paused: true });
+        s.call(s.backend, "auto-finish", { activationId: batch.id, outcome: ["missing", "manual", "truncated"].includes(reason) ? "error" : reason, providerError: reason !== "truncated", entries: reason === "missing" ? [] : batch.messages.map(m => ({ messageId: m.id, entryId: "entry" })) });
+        expect(s.call(s.backend, "auto-recovery-checkpoint")).toBeNull();
+        expect(s.call<Status>(s.app, "status").participants.find(p => p.name === "backend")?.pause_kind).toBe(reason === "manual" ? "manual" : reason === "aborted" ? "aborted" : "uncertain");
+    });
+    it("fences recovery to the original participant, session and connection generation", () => {
+        const s = setup(); s.send(); s.finish(s.reserve()!, "error", true);
+        const checkpoint = s.call<Params>(s.backend, "auto-recovery-checkpoint");
+        expect(s.call(s.app, "auto-recover", checkpoint)).toEqual({ resumed: false });
+        s.store.disconnect(s.backend);
+        const reconnected = s.store.connect({ roomId: s.b.roomId, participantId: s.b.participantId, sessionId: s.b.sessionId, token: s.b.token }, "new");
+        expect(s.call(reconnected, "auto-recover", checkpoint)).toEqual({ resumed: false });
+        expect(s.call(reconnected, "auto-recovery-checkpoint")).toBeNull();
+        expect(s.call<Status>(reconnected, "status").participants.find(p => p.name === "backend")).toMatchObject({ paused: 1, pause_kind: "uncertain", pause_reason: expect.stringContaining("binding changed") });
+    });
+    it("migrates schema 2 without granting recovery to historical error pauses", () => {
+        const s = setup(); s.send(); s.finish(s.reserve()!, "error", true);
+        s.store.close();
+        const db = new DatabaseSync(s.path);
+        db.exec(`ALTER TABLE participants DROP COLUMN pause_kind; ALTER TABLE participants DROP COLUMN pause_revision;
+            ALTER TABLE participants DROP COLUMN pause_activation_id; ALTER TABLE rooms DROP COLUMN pause_revision; PRAGMA user_version=2;`);
+        db.close(); s.restart(true);
+        expect(s.call(s.backend, "auto-recovery-checkpoint")).toBeNull();
+        expect(s.call<Status>(s.app, "status").participants.find(p => p.name === "backend")).toMatchObject({ paused: 1, pause_kind: "uncertain" });
+    });
     it("migrates a schema-1 database transactionally and preserves messages/credentials", () => {
         const s = setup(); const m = s.send(), answered = s.send();
         const reply = s.call<Message>(s.backend, "send", { idempotencyKey: "legacy-reply", recipients: [s.a.participantId], type: "reply", threadId: answered.thread_id, replyTo: answered.id, body: "Existing answer" });
@@ -143,6 +222,10 @@ describe("durable automatic activation policy", () => {
         const db = new DatabaseSync(s.path);
         db.exec(`DROP TABLE activation_threads; DROP TABLE activations;
             ALTER TABLE participants DROP COLUMN pause_reason;
+            ALTER TABLE participants DROP COLUMN pause_kind;
+            ALTER TABLE participants DROP COLUMN pause_revision;
+            ALTER TABLE participants DROP COLUMN pause_activation_id;
+            ALTER TABLE rooms DROP COLUMN pause_revision;
             ALTER TABLE messages DROP COLUMN actionable;
             DROP INDEX delivery_activation; ALTER TABLE deliveries DROP COLUMN activation_id;
             ALTER TABLE deliveries DROP COLUMN wake_eligible; PRAGMA user_version=1;`);
@@ -151,6 +234,6 @@ describe("durable automatic activation policy", () => {
         expect(s.call<Message>(s.app, "read", { messageId: m.id }).body).toBe(m.body);
         expect(s.reserve()!.messages[0].id).toBe(m.id);
         expect(s.call<Activation>(s.app, "auto-reserve").messages[0].id).toBe(reply.id);
-        expect(s.store.db.prepare("PRAGMA user_version").get()?.user_version).toBe(2);
+        expect(s.store.db.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
     });
 });

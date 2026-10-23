@@ -73,7 +73,7 @@ async function setup(beforeBackendStart?: () => Promise<void>, options: { contex
     const modelRuntime = await ModelRuntime.create({ authPath: join(root, "auth.json"), modelsPath: join(root, "models.json"), modelsStorePath: join(root, "models-store.json"), allowModelNetwork: false });
     await modelRuntime.setRuntimeApiKey("anthropic", "fake-in-memory-test-key");
     const model = modelRuntime.getModel("anthropic", "claude-sonnet-4-5")!;
-    const errors: string[] = [];
+    const errors: string[] = [], notifications: string[] = [];
     async function make(name: AgentName) {
         const fixture = fixtures?.[name], cwd = fixture?.cwd ?? root;
         const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
@@ -91,7 +91,7 @@ async function setup(beforeBackendStart?: () => Promise<void>, options: { contex
         const { session } = await createAgentSession({ cwd, agentDir, model, modelRuntime, resourceLoader: loader, sessionManager: sm, settingsManager,
             ...(fixture ? { tools: ["read", "team_send", "team_status", "team_read"] } : { noTools: "builtin" as const }) });
         cleanup.push(async () => { await session.abort(); await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" }); session.dispose(); });
-        const ui = { confirm: async () => true, setWidget() {}, notify(message: string, type: string) { if (type === "error") errors.push(message); } } as unknown as ExtensionUIContext;
+        const ui = { confirm: async () => true, setWidget() {}, notify(message: string, type: string) { notifications.push(message); if (type === "error") errors.push(message); } } as unknown as ExtensionUIContext;
         await session.bindExtensions({ mode: "tui", uiContext: ui, onError: (e) => errors.push(e.error) });
         await session.prompt(`/team join catalog --name ${name} --role worker`);
         const entry = sm.getEntries().find((e) => e.type === "custom" && e.customType === "team-binding-v1");
@@ -137,7 +137,7 @@ async function setup(beforeBackendStart?: () => Promise<void>, options: { contex
         return response([{ type: "text", text: text.includes("null means unknown") ? "I will use null in my existing implementation." : "Continuing independent work." }]);
     });
     const status = () => controlCall(paths, "status", { roomId: app.binding.roomId });
-    return { app, backend, calls, errors, status, setModel, response, reply, fixtures, starts, requests };
+    return { app, backend, calls, errors, notifications, status, setModel, response, reply, fixtures, starts, requests };
 }
 it("two real Pi SDK agent loops exchange a question/reply and wake the requester without human delivery", async () => {
     const s = await setup();
@@ -147,6 +147,28 @@ it("two real Pi SDK agent loops exchange a question/reply and wake the requester
     expect(s.errors).toEqual([]);
     expect((await s.status()).automation.roomUsed).toBe(2);
     const count = { ...s.calls }; await new Promise((r) => setTimeout(r, 600)); expect(s.calls).toEqual(count);
+}, 30_000);
+it("progress and an early answer do not prevent a completion handoff from waking the requester", async () => {
+    const s = await setup(); let stage = 0, messageId = "", threadId = "";
+    s.setModel(s.backend.session, "backend", text => {
+        if (text !== "TOOL_RESULT") {
+            messageId = /Message: ([a-zA-Z0-9-]+)/.exec(text)![1]; threadId = /Thread: ([a-zA-Z0-9-]+)/.exec(text)![1];
+        }
+        const type = ["status", "reply", "handoff"][stage++];
+        if (!type) return s.response([{ type: "text", text: "Ownership returned" }]);
+        return s.response([{ type: "toolCall", id: `step-${stage}`, name: "team_send", arguments: {
+            roomId: s.backend.binding.roomId, idempotencyKey: `step-${stage}`, recipients: [s.app.binding.participantId], type,
+            threadId, replyTo: messageId, ...(type === "handoff" ? { actionable: true } : {}),
+            body: type === "handoff" ? "COMPLETED_OWNER_RETURN: review results and report under your existing assignment" : type === "status" ? "Working" : "Early answer",
+        } } satisfies ToolCall], "toolUse");
+    });
+    await s.app.session.prompt("Ask backend then return completed work");
+    await expect.poll(() => s.calls.backend, { timeout: 10_000 }).toBe(4);
+    await expect.poll(() => s.requests.app.some(r => r.text.includes("COMPLETED_OWNER_RETURN")), { timeout: 10_000 }).toBe(true);
+    expect(s.requests.app.some(r => r.text.includes("Type: status"))).toBe(false);
+    const db = new DatabaseSync(teamPaths().database, { readOnly: true });
+    expect(db.prepare("SELECT obligation FROM deliveries WHERE message_id=? AND recipient_id=?").get(messageId, s.backend.binding.participantId)).toEqual({ obligation: "answered" });
+    db.close(); expect(s.errors).toEqual([]);
 }, 30_000);
 it("reconciles a mixed persisted batch before waking only the remaining SDK work", async () => {
     const s = await setup();
@@ -207,6 +229,59 @@ it.each(["error", "length"] as const)("a final SDK %s response pauses automatic 
     await s.app.session.prompt("Ask backend after unsuccessful response");
     await new Promise(resolve => setTimeout(resolve, 400));
     expect(s.calls.backend).toBe(1);
+}, 30_000);
+it("a successful human continuation clears a proven provider-error pause and wakes queued work without replay", async () => {
+    const s = await setup();
+    s.setModel(s.backend.session, "backend", () => s.response([], "error"));
+    await s.app.session.prompt("Ask backend before provider failure");
+    await expect.poll(async () => (await s.status()).participants.find(p => p.name === "backend")?.pause_kind, { timeout: 10_000 }).toBe("provider_error");
+    await s.app.session.prompt("Ask backend queued after provider failure");
+    const failedCalls = s.calls.backend;
+    s.setModel(s.backend.session, "backend", () => s.response([{ type: "text", text: "Recovered" }]));
+    await s.backend.session.prompt("continue");
+    await expect.poll(async () => (await s.status()).participants.find(p => p.name === "backend")?.paused).toBe(0);
+    await expect.poll(async () => (await s.status()).participants.find(p => p.name === "backend")?.pending, { timeout: 10_000 }).toBe(0);
+    expect(s.calls.backend).toBe(failedCalls + 2); // Human continuation + new pending batch, not the failed batch.
+    expect(s.notifications.filter(text => text.includes("resumed after successful human continuation"))).toHaveLength(1);
+    const db = new DatabaseSync(teamPaths().database, { readOnly: true });
+    expect(db.prepare("SELECT state,outcome FROM activations WHERE participant_id=? ORDER BY created_at").all(s.backend.binding.participantId)).toEqual([{ state: "uncertain", outcome: "error" }, { state: "settled", outcome: "complete" }]);
+    db.close(); expect(s.errors).toEqual([]);
+}, 30_000);
+it("failed human startup cannot authorize recovery by a later extension prompt", async () => {
+    const s = await setup();
+    s.setModel(s.backend.session, "backend", () => s.response([], "error"));
+    await s.app.session.prompt("Ask backend before human startup failure");
+    await expect.poll(async () => (await s.status()).participants.find(p => p.name === "backend")?.pause_kind, { timeout: 10_000 }).toBe("provider_error");
+    // Inject a preparation failure AFTER before_agent_start but BEFORE the agent loop.
+    const preparation = vi.spyOn(s.backend.session as unknown as { _normalizePromptImages(images?: unknown): Promise<unknown> }, "_normalizePromptImages").mockRejectedValueOnce(new Error("synthetic image preparation failure"));
+    try { await expect(s.backend.session.prompt("continue")).rejects.toThrow("synthetic image preparation failure"); }
+    finally { preparation.mockRestore(); }
+    s.setModel(s.backend.session, "backend", () => s.response([{ type: "text", text: "Extension step completed" }]));
+    await s.backend.session.prompt("generated continuation", { source: "extension" });
+    expect((await s.status()).participants.find(p => p.name === "backend")?.paused).toBe(1);
+    expect(s.notifications.some(text => text.includes("resumed after successful human continuation"))).toBe(false);
+}, 30_000);
+it.each(["extension", "failed", "new-pause", "truncated"])("does not clear error delivery pauses after %s continuation", async scenario => {
+    const s = await setup();
+    s.setModel(s.backend.session, "backend", () => s.response([], scenario === "truncated" ? "length" : "error"));
+    await s.app.session.prompt(`Ask backend error case ${scenario}`);
+    await expect.poll(async () => (await s.status()).participants.find(p => p.name === "backend")?.paused, { timeout: 10_000 }).toBe(1);
+    await s.app.session.prompt(`Ask backend queued ${scenario}`);
+    let release: (() => void) | undefined;
+    s.setModel(s.backend.session, "backend", async () => {
+        if (scenario === "new-pause") await new Promise<void>(resolve => { release = resolve; });
+        return s.response([{ type: "text", text: "Human step" }], scenario === "failed" ? "error" : "stop");
+    });
+    const work = s.backend.session.prompt("continue", scenario === "extension" ? { source: "extension" } : undefined);
+    if (scenario === "new-pause") {
+        await expect.poll(() => !!release).toBe(true);
+        await s.backend.session.prompt("/team pause local"); release!();
+    }
+    await work;
+    await new Promise(resolve => setTimeout(resolve, 350));
+    expect((await s.status()).participants.find(p => p.name === "backend")).toMatchObject({ paused: 1, eligiblePending: 1 });
+    expect(s.notifications.some(text => text.includes("resumed after successful human continuation"))).toBe(false);
+    expect(s.calls.backend).toBe(2);
 }, 30_000);
 it("aborting during automatic before_agent_start pauses delivery even if the transport finishes synchronously", async () => {
     let release!: () => void;

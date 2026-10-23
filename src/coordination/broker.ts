@@ -92,7 +92,7 @@ async function bindBroker(paths: TeamPaths, options: { now?: () => number; sweep
                             }
                         } else {
                             result = store.dispatch(actor, req.op, req.params);
-                            if (!["status", "read", "heartbeat"].includes(req.op) && !(req.op === "auto-reserve" && result === null)) changed(text(req.params, "roomId"));
+                            if (!["status", "read", "heartbeat", "auto-recovery-checkpoint"].includes(req.op) && !(req.op === "auto-reserve" && result === null) && !(req.op === "auto-recover" && !(result as { resumed: boolean }).resumed)) changed(text(req.params, "roomId"));
                             // Runtime presence changes are seen within the 5s client refresh cycle.
                         }
                         send(socket, { v: 1, id: req.id, ok: true, result });

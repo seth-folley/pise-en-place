@@ -1,6 +1,6 @@
 import { createConnection, type Socket } from "node:net";
 import type { Activation } from "./automation-store.ts";
-import { encode, Frames, object, request, TeamError, type Credential, type Message, type MessageType, type Page, type Params, type Response, type Runtime, type Status } from "./protocol.ts";
+import { encode, Frames, object, request, TeamError, type Credential, type Message, type MessageType, type Page, type Params, type Response, type RecoveryCheckpoint, type Runtime, type Status } from "./protocol.ts";
 import { readControl, type TeamPaths } from "./paths.ts";
 
 type RecordingEvidence = { messageId: string; entryId: string };
@@ -22,7 +22,9 @@ export interface WorkerOperations {
     "auto-dispatch": { params: { roomId: string; activationId: string }; result: StateResult };
     "auto-cancel": { params: { roomId: string; activationId: string }; result: StateResult };
     "auto-reconcile": { params: { roomId: string; activationId: string; entries: RecordingEvidence[] }; result: StateResult };
-    "auto-finish": { params: { roomId: string; activationId: string; outcome: "complete" | "aborted" | "error" | "unknown"; entries: RecordingEvidence[] }; result: StateResult };
+    "auto-finish": { params: { roomId: string; activationId: string; outcome: "complete" | "aborted" | "error" | "unknown"; entries: RecordingEvidence[]; providerError?: boolean }; result: StateResult };
+    "auto-recovery-checkpoint": { params: { roomId: string }; result: RecoveryCheckpoint | null };
+    "auto-recover": { params: { roomId: string } & RecoveryCheckpoint; result: { resumed: boolean } };
 }
 interface Health { protocol: number; schema: number; activationPolicy?: number; status: string }
 export interface ControlOperations {

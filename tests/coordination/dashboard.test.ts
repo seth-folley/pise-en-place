@@ -18,7 +18,7 @@ function status(participants = 0): Status {
         observedAt: 1, automation: { roomUsed: 0, roomLimit: 100, threadLimit: null, blocked: 0 },
         participants: Array.from({ length: participants }, (_, index) => ({
             id: `participant-${index}`, room_id: "room-1", name: `Peer ${index}`, role: "worker", joined: 1, paused: 0,
-            runtime: "idle" as const, last_seen: 1, summary: "Working", blocker: "", pause_reason: "", presence: "connected" as const,
+            runtime: "idle" as const, last_seen: 1, summary: "Working", blocker: "", pause_reason: "", pause_kind: "none" as const, eligiblePending: 0, presence: "connected" as const,
             pending: 0, unread: 0, needsReply: 0, workTruncated: false,
         })),
     };
@@ -45,6 +45,17 @@ function overview(keys: string[], state = { status: status(), messages: [] as Da
     for (const key of keys) component.handleInput?.(key);
     return { result, component };
 }
+
+it("shows paused delivery cause, eligible waiting count and recovery action within narrow widths", () => {
+    const s = status(1); s.you = s.participants[0].id;
+    Object.assign(s.participants[0], { paused: 1, pause_kind: "provider_error", pause_reason: "Automatic provider error", eligiblePending: 2 });
+    const { component } = overview([], { status: s, messages: [], nextCursor: null, history: false });
+    const lines = component.render(60);
+    expect(lines.every(line => visibleWidth(line) <= 60)).toBe(true);
+    expect(lines.join("\n")).toContain("2 eligible waiting");
+    expect(lines.join("\n")).toContain("Automatic provider error");
+    expect(lines.join("\n")).toContain("/team resume local");
+});
 
 function plannedContext(plans: string[][], events: string[] = []) {
     const components: Component[] = [];

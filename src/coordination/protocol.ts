@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 export const VERSION = 1;
-export const SCHEMA_VERSION = 2;
-export const ACTIVATION_POLICY_VERSION = 3;
+export const SCHEMA_VERSION = 3;
+export const ACTIVATION_POLICY_VERSION = 4;
 export const MAX_FRAME_BYTES = 256 * 1024;
 export const MAX_BODY_BYTES = 16 * 1024;
 export const LEASE_MS = 20_000;
@@ -11,6 +11,10 @@ export const MESSAGE_TYPES = ["question", "reply", "proposal", "decision_request
 export type MessageType = typeof MESSAGE_TYPES[number];
 export type Runtime = "working" | "idle" | "waiting-for-user" | "unknown";
 export type DeliveryState = "pending" | "claimed" | "queued" | "recorded" | "uncertain" | "cancelled";
+export type PauseKind = "none" | "manual" | "provider_error" | "aborted" | "uncertain";
+export type DeliveryCondition = "waiting_offline" | "budget_blocked" | "paused" | "uncertain";
+export interface WakePolicy { eligible: boolean; reason: "request" | "actionable_handoff" | "requested_reply" | "informational" | "no_outstanding_request" | "self" }
+export interface RecoveryCheckpoint { activationId: string; pauseRevision: number; roomPauseRevision: number; generation: number }
 export type Obligation = "none" | "open" | "answered" | "resolved" | "cancelled" | "redirected";
 export type Params = Record<string, unknown>;
 export interface Request { v: 1; id: string; op: string; params: Params }
@@ -22,10 +26,10 @@ export interface Room { id: string; name: string; paused: number }
 export interface Participant {
     id: string; room_id: string; name: string; role: string; session_id: string;
     joined: number; paused: number; runtime: Runtime; last_seen: number;
-    connection_id: string | null; generation: number; summary: string; blocker: string; pause_reason: string;
+    connection_id: string | null; generation: number; summary: string; blocker: string; pause_reason: string; pause_kind: PauseKind;
 }
 export interface ParticipantStatus extends Omit<Participant, "connection_id" | "generation" | "session_id"> {
-    presence: "connected" | "disconnected" | "left"; pending: number; unread: number; needsReply: number; workTruncated: boolean;
+    presence: "connected" | "disconnected" | "left"; pending: number; eligiblePending: number; unread: number; needsReply: number; workTruncated: boolean;
 }
 export interface Delivery {
     id: string; message_id: string; recipient_id: string; state: DeliveryState; obligation: Obligation;
@@ -38,7 +42,7 @@ export interface Message {
     actionable: boolean;
     type: MessageType; body: string; reply_to: string | null; references: string[]; created_at: number;
     subject: string; thread_state: "open" | "resolved";
-    deliveries: (Delivery & { recipientName: string; presence: string })[];
+    deliveries: (Delivery & { recipientName: string; presence: string; wake: WakePolicy; pauseReason: string; conditions: DeliveryCondition[] })[];
 }
 export type MessageSummary = Omit<Message, "body" | "references"> & { preview: string };
 export interface Page { items: MessageSummary[]; nextCursor: number | null }

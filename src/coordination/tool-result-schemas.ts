@@ -13,6 +13,8 @@ const delivery = object({
     state: StringEnum(["pending", "claimed", "queued", "recorded", "uncertain", "cancelled"] as const),
     obligation: StringEnum(["none", "open", "answered", "resolved", "cancelled", "redirected"] as const),
     acknowledged: Type.Boolean(), error: nullableText, conditions,
+    wake: object({ eligible: Type.Boolean(), reason: StringEnum(["request", "actionable_handoff", "requested_reply", "informational", "no_outstanding_request", "self"] as const) }),
+    pauseReason: Type.String(),
 });
 const encodedText = Type.Union([Type.String(), object({ encoding: Type.Literal("base64"), data: Type.String() })]);
 const messageFields = {
@@ -30,8 +32,8 @@ const status = object({
     automation: object({ roomUsed: count, roomLimit: count, threadLimit: Type.Union([count, Type.Null()]), blocked: count, localHold: Type.Boolean() }),
     participants: Type.Array(object({
         id: Type.String(), name: Type.String(), role: Type.String(), presence: StringEnum(["connected", "disconnected", "left"] as const),
-        runtime: StringEnum(["working", "idle", "waiting-for-user", "unknown"] as const), paused: Type.Boolean(), pauseReason: Type.String(), lastSeen: Type.Number(),
-        counts: object({ pending: count, unread: count, needsReply: count }),
+        runtime: StringEnum(["working", "idle", "waiting-for-user", "unknown"] as const), paused: Type.Boolean(), pauseReason: Type.String(), recovery: Type.Union([StringEnum(["human_continuation_or_explicit_resume", "inspect_then_explicit_resume"] as const), Type.Null()]), lastSeen: Type.Number(),
+        counts: object({ pending: count, eligiblePending: count, unread: count, needsReply: count }),
         work: object({ summary: Type.String(), blocker: Type.String(), truncated: Type.Boolean(), omitted: Type.Optional(Type.Literal(true)) }), conditions,
     })),
     omissions: Type.Optional(object({ participantWork: count })),

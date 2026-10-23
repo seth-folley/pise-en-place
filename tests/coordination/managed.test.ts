@@ -25,7 +25,7 @@ async function setup() {
     });
     return { root, paths };
 }
-it.each([{ schema: 1 }, { schema: 2, policy: 1 }, { schema: 2, policy: 2 }, { schema: 2, policy: 99 }])("upgrades known schema/policy brokers but preserves unknown versions (%o)", async ({ schema, policy }) => {
+it.each([{ schema: 1 }, { schema: 2, policy: 1 }, { schema: 2, policy: 2 }, { schema: 2, policy: 3 }, { schema: 2, policy: 99 }])("upgrades known schema/policy brokers but preserves unknown versions (%o)", async ({ schema, policy }) => {
     const { paths } = await setup();
     const key = await preparePaths(paths); let stops = 0;
     const sockets = new Set<Socket>();
@@ -42,16 +42,16 @@ it.each([{ schema: 1 }, { schema: 2, policy: 1 }, { schema: 2, policy: 2 }, { sc
     });
     await new Promise<void>((resolve) => server.listen(paths.socket, resolve));
     cleanup.push(async () => { if (server.listening) { for (const s of sockets) s.destroy(); await new Promise<void>((r) => server.close(() => r())); } });
-    if (schema === 1 || policy === 1 || policy === 2) {
+    if (schema === 1 || policy === 1 || policy === 2 || policy === 3) {
         await ensureBroker(paths); expect(stops).toBe(1);
-        expect(await controlCall(paths, "health", {})).toMatchObject({ schema: 2, activationPolicy: 3 });
+        expect(await controlCall(paths, "health", {})).toMatchObject({ schema: 3, activationPolicy: 4 });
         expect((await readFile(paths.control, "utf8")).trim()).toBe(key);
     } else {
         await expect(ensureBroker(paths)).rejects.toThrow(/Unsupported broker (schema|activation policy)/);
         expect(stops).toBe(0); expect(server.listening).toBe(true);
     }
 }, 20_000);
-it("replaces a policy-2 broker without changing credentials, history, schema, or activation accounting", async () => {
+it("replaces a policy-2 broker without changing credentials, history, or activation accounting", async () => {
     const { paths } = await setup();
     const broker = await startBroker(paths);
     const appCredential = await controlCall(paths, "join", { room: "catalog", name: "app", role: "worker", sessionId: "app" });
@@ -82,7 +82,7 @@ it("replaces a policy-2 broker without changing credentials, history, schema, or
     cleanup.push(() => restored.close());
     expect((await restored.call("read", { roomId: backendCredential.roomId, messageId: message.id })).body).toBe("Keep this history");
     const db = new DatabaseSync(paths.database, { readOnly: true });
-    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(2);
+    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
     expect(db.prepare("SELECT count(*) n FROM activations").get()?.n).toBe(1);
     db.close();
 }, 20_000);

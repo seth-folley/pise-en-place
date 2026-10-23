@@ -39,6 +39,7 @@ export class CoordinationRuntime {
     private joinInFlight?: Promise<boolean>;
     private automatic?: AutomaticDelivery;
     private _lastError = "";
+    private humanInput = false;
     private readonly listeners = new Set<() => void>();
 
     constructor(private readonly pi: ExtensionAPI) {}
@@ -217,6 +218,7 @@ export class CoordinationRuntime {
         return true;
     }
     private clearEnrollment(): void {
+        this.humanInput = false;
         this.automatic?.dispose();
         this.automatic = undefined;
         this.epoch++;
@@ -292,10 +294,18 @@ export class CoordinationRuntime {
         this._status = undefined;
         this.navigation.reset();
         this.uiPrompts = 0;
+        this.humanInput = false;
         this.interactiveFlows = 0;
         this.connecting = false;
         this.refreshing = false;
         await client?.close();
+    }
+    input(context: ExtensionContext, source: string, streamingBehavior?: string): void {
+        this.humanInput = this.current(context) && context.isIdle() && !streamingBehavior && (source === "interactive" || source === "rpc");
+    }
+    async beforeAgentStart(context: ExtensionContext, messageType: string): Promise<void> {
+        const human = this.humanInput; this.humanInput = false;
+        if (this.current(context)) await this.automatic?.beforeRun(human && messageType === "user");
     }
     agentStarted(context: ExtensionContext, signal?: AbortSignal): void { if (this.current(context)) { this.ctx = context; this.runtime = this.interactiveFlows ? "waiting-for-user" : "working"; this.automatic?.agentStarted(signal); } }
     agentEnded(context: ExtensionContext, messages: readonly { role: string; stopReason?: string; errorMessage?: string }[]): void { if (this.current(context)) this.automatic?.agentEnded(messages); }

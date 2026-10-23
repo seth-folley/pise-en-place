@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { AutomationStore, interruptActivations, migrateAutomation, ROOM_WAKE_LIMIT, THREAD_WAKE_LIMIT } from "./automation-store.ts";
+import { AutomationStore, interruptActivations, migrateAutomation, migrateRecovery, ROOM_WAKE_LIMIT, THREAD_WAKE_LIMIT } from "./automation-store.ts";
 import {
     fail, fields, flag, integer, LEASE_MS, MAX_BODY_BYTES, MESSAGE_TYPES, slug, strings, text,
     type Actor, type Credential, type Delivery, type Message, type MessageSummary, type Page,
@@ -31,7 +31,7 @@ export class TeamStore {
         try {
             this.db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;");
             const version = this.one<{ user_version: number }>("PRAGMA user_version")!.user_version;
-            if (![0, 1, 2].includes(version)) fail("SCHEMA", `Unsupported database schema ${version}; preserve the database and use a compatible broker.`);
+            if (![0, 1, 2, 3].includes(version)) fail("SCHEMA", `Unsupported database schema ${version}; preserve the database and use a compatible broker.`);
             this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
             if (version === 0) this.transaction(() => {
                 this.db.exec(`
@@ -75,6 +75,7 @@ export class TeamStore {
                 `);
             });
             if (version < 2) this.transaction(() => migrateAutomation(this.db));
+            if (version < 3) this.transaction(() => migrateRecovery(this.db));
             this.transaction(() => {
                 interruptActivations(this.db);
                 this.db.exec("UPDATE participants SET connection_id=NULL,runtime='unknown'; UPDATE deliveries SET state='uncertain',error='Broker restarted during delivery' WHERE state IN ('claimed','queued');");
@@ -211,7 +212,7 @@ export class TeamStore {
                     this.run("UPDATE deliveries SET acknowledged_at=COALESCE(acknowledged_at,?) WHERE id=?", this.now(), d.id);
                     return { acknowledged: true, taskComplete: false };
                 }
-                case "auto-reserve": case "auto-dispatch": case "auto-cancel": case "auto-finish": case "auto-reconcile":
+                case "auto-reserve": case "auto-dispatch": case "auto-cancel": case "auto-finish": case "auto-reconcile": case "auto-recovery-checkpoint": case "auto-recover":
                     return this.automation().dispatch(this.worker(actor), op, params);
                 case "claim": return this.claim(this.worker(actor), room, params);
                 case "queue": case "receipt": case "reconcile": case "uncertain": return this.receipt(this.worker(actor), room, op, params);
@@ -227,8 +228,8 @@ export class TeamStore {
                     this.control(actor); fields(params, ["roomId", "participantId", "paused"]);
                     const paused = flag(params, "paused");
                     const id = text(params, "participantId", 200, true);
-                    if (id) { this.participant(id, room); this.run("UPDATE participants SET paused=?,pause_reason=? WHERE id=?", Number(paused), paused ? "Paused by user" : "", id); }
-                    else this.run("UPDATE rooms SET paused=? WHERE id=?", Number(paused), room);
+                    if (id) { this.participant(id, room); this.run("UPDATE participants SET paused=?,pause_reason=?,pause_kind=?,pause_activation_id=NULL,pause_revision=pause_revision+1 WHERE id=?", Number(paused), paused ? "Paused by user" : "", paused ? "manual" : "none", id); }
+                    else this.run("UPDATE rooms SET paused=?,pause_revision=pause_revision+1 WHERE id=?", Number(paused), room);
                     this.audit(room, paused ? "paused" : "resumed", id || room); return { paused };
                 }
                 case "retry": {
@@ -259,9 +260,20 @@ export class TeamStore {
     }
     private message(room: string, id: string): Message {
         const row = this.one<MessageRow>("SELECT m.*,t.subject,t.state thread_state FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.room_id=? AND m.id=?", room, id) ?? fail("NOT_FOUND", "Message not found in this room.");
-        const deliveries = this.all<Delivery>("SELECT * FROM deliveries WHERE message_id=? ORDER BY id", id).map((d) => {
+        const roomPaused = this.room(room).paused;
+        const budgetBlocked = this.automation().roomUsed(room) >= ROOM_WAKE_LIMIT;
+        const deliveries: Message["deliveries"] = this.all<Delivery & { wake_eligible: number }>("SELECT * FROM deliveries WHERE message_id=? ORDER BY id", id).map((d) => {
             const p = this.participant(d.recipient_id, room);
-            return { ...d, recipientName: p.name, presence: this.presence(p) };
+            const candidate = d.state === "pending" && ["open", "none"].includes(d.obligation) && row.thread_state === "open";
+            const conditions: Message["deliveries"][number]["conditions"] = [];
+            if (d.state === "uncertain") conditions.push("uncertain");
+            if (!this.connected(p) && (d.state === "pending" || d.obligation === "open")) conditions.push("waiting_offline");
+            if (candidate && d.wake_eligible && (p.paused || roomPaused)) conditions.push("paused");
+            if (candidate && d.wake_eligible && budgetBlocked) conditions.push("budget_blocked");
+            return { ...d, recipientName: p.name, presence: this.presence(p),
+                wake: { eligible: !!d.wake_eligible, reason: d.wake_eligible ? (row.type === "handoff" ? "actionable_handoff" : row.type === "reply" ? "requested_reply" : "request")
+                    : d.recipient_id === row.sender_id ? "self" : row.type === "reply" ? "no_outstanding_request" : "informational" },
+                pauseReason: roomPaused ? "Room paused; /team resume room" : p.paused ? p.pause_reason : "", conditions };
         });
         return {
             id: row.id, room_id: room, thread_id: row.thread_id, sequence: row.sequence,
@@ -303,7 +315,7 @@ export class TeamStore {
         if (replyTo) {
             const original = this.message(room, replyTo);
             if (!threadId || original.thread_id !== threadId) fail("INVALID", "Reply must belong to the same room/thread.");
-            if (!human && !original.deliveries.some((d) => d.recipient_id === senderId && d.state !== "cancelled" && !["redirected", "cancelled", "resolved"].includes(d.obligation))) {
+            if (!human && !original.deliveries.some((d) => d.recipient_id === senderId && (d.state !== "cancelled" || d.obligation === "answered") && !["redirected", "cancelled", "resolved"].includes(d.obligation))) {
                 fail("FORBIDDEN", "Only a current recipient may reply to this message; cancelled/reassigned requests cannot be resumed.");
             }
             if (type === "reply" && original.deliveries.some((d) => d.obligation === "open" && (human || d.recipient_id === senderId))) replyWakeRecipient = original.sender_id;
@@ -325,7 +337,7 @@ export class TeamStore {
             const wake = (human || recipient !== senderId) && (obligation === "open" || recipient === replyWakeRecipient);
             this.run("INSERT INTO deliveries(id,message_id,recipient_id,obligation,wake_eligible) VALUES(?,?,?,?,?)", randomUUID(), id, recipient, obligation, Number(wake));
         }
-        if (replyTo && !human && type === "reply") this.run("UPDATE deliveries SET obligation='answered',state=CASE WHEN state='pending' THEN 'cancelled' ELSE state END WHERE message_id=? AND recipient_id=? AND obligation='open'", replyTo, senderId);
+        if (replyTo && !human && (type === "reply" || actionable)) this.run("UPDATE deliveries SET obligation='answered',state=CASE WHEN state='pending' THEN 'cancelled' ELSE state END WHERE message_id=? AND recipient_id=? AND obligation='open'", replyTo, senderId);
         this.audit(room, "message-stored", id);
         return this.message(room, id);
     }
@@ -361,7 +373,8 @@ export class TeamStore {
                 FROM deliveries WHERE recipient_id=?`, p.id)!;
             return {
                 id: p.id, room_id: room, name: p.name, role: p.role, joined: p.joined, paused: p.paused,
-                runtime: this.connected(p) ? p.runtime : "unknown", last_seen: p.last_seen, pause_reason: p.pause_reason,
+                runtime: this.connected(p) ? p.runtime : "unknown", last_seen: p.last_seen, pause_reason: p.pause_reason, pause_kind: p.pause_kind,
+                eligiblePending: this.automation().eligiblePending(room, p.id),
                 summary: participantId ? p.summary : workPreview(p.summary), blocker: participantId ? p.blocker : workPreview(p.blocker),
                 workTruncated: !participantId && (workPreview(p.summary) !== p.summary || workPreview(p.blocker) !== p.blocker),
                 presence: this.presence(p), ...counts,
@@ -371,7 +384,7 @@ export class TeamStore {
             JOIN messages m ON m.id=d.message_id JOIN participants p ON p.id=d.recipient_id JOIN threads t ON t.id=m.thread_id
             WHERE m.room_id=? AND (d.state='uncertain' OR ((d.state='pending' OR d.obligation='open')
                 AND (p.joined=0 OR p.connection_id IS NULL OR p.last_seen<=?)) OR
-                (?=1 AND d.state='pending' AND d.activation_id IS NULL AND d.wake_eligible=1 AND d.obligation IN ('open','none') AND t.state='open'))`,
+                ((?=1 OR p.paused=1 OR (SELECT paused FROM rooms WHERE id=m.room_id)=1) AND d.state='pending' AND d.activation_id IS NULL AND d.wake_eligible=1 AND d.obligation IN ('open','none') AND t.state='open'))`,
             room, this.now() - LEASE_MS, this.automation().roomUsed(room) >= ROOM_WAKE_LIMIT ? 1 : 0)!.n;
         const questions = this.one<{ n: number }>("SELECT count(DISTINCT m.id) n FROM messages m JOIN deliveries d ON d.message_id=m.id WHERE m.room_id=? AND d.obligation='open'", room)!.n;
         const discussions = this.one<{ n: number }>("SELECT count(*) n FROM threads WHERE room_id=? AND state='open'", room)!.n;

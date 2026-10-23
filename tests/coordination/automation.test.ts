@@ -55,6 +55,21 @@ it.each([
     await new Promise(resolve => setTimeout(resolve, 30));
     expect(s.insert).toHaveBeenCalledOnce();
 });
+it("a new nonhuman run cannot inherit a human recovery checkpoint from failed startup", async () => {
+    const s = setup(); s.send(); s.automatic.kick();
+    await expect.poll(() => s.insert.mock.calls.length).toBe(1);
+    s.automatic.agentEnded([{ role: "assistant", stopReason: "error" }]); await s.automatic.settled(false);
+    expect(s.status().participants.find(p => p.name === "b")?.pause_kind).toBe("provider_error");
+    await s.automatic.beforeRun(true); // Then preparation fails; no agent_start or settlement.
+    await s.automatic.beforeRun(false); // Extension/custom run must discard the abandoned checkpoint.
+    s.automatic.agentStarted(); s.automatic.agentEnded([{ role: "assistant", stopReason: "stop" }]); await s.automatic.settled(false);
+    expect(s.status().participants.find(p => p.name === "b")?.paused).toBe(1);
+    expect(s.automatic.isHeld).toBe(true);
+    await s.automatic.beforeRun(true);
+    s.automatic.agentStarted(); s.automatic.agentEnded([{ role: "assistant", stopReason: "stop" }]); await s.automatic.settled(false);
+    expect(s.status().participants.find(p => p.name === "b")?.paused).toBe(0);
+    expect(s.automatic.isHeld).toBe(false);
+});
 it("settlement abort overrides apparent success even before agent_start", async () => {
     for (const start of [false, true]) {
         const s = setup({ start, startTimeout: 5000 }); s.send(); s.automatic.kick();

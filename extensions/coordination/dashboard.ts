@@ -14,6 +14,7 @@ import {
     type TUI,
 } from "@earendil-works/pi-tui";
 import { safeText, type Binding, type Message, type MessageSummary, type Page, type Status } from "../../src/coordination/protocol.ts";
+import { pauseRecovery } from "../../src/coordination/presentation.ts";
 import { CoordinationRuntime, errorText } from "./runtime.ts";
 
 export type DashboardIntent =
@@ -96,7 +97,7 @@ function actionItems(state: DashboardOverviewState): SelectItem[] {
     for (const participant of state.status?.participants ?? []) items.push({
         value: `participant:${participant.id}`,
         label: `Participant · ${clean(participant.name)}`,
-        description: clean(`${participant.presence} · ${participant.role} · ${participant.pending} pending · ${participant.needsReply} need reply · ${participant.id}`),
+        description: clean(`${participant.presence} · ${participant.role}${participant.paused ? " · AUTO PAUSED" : ""} · ${participant.eligiblePending} eligible waiting · ${participant.pending} pending · ${participant.needsReply} need reply · ${participant.id}`),
     });
     items.push(
         { value: "refresh", label: "Refresh", description: "Fetch status and inbox" },
@@ -137,6 +138,10 @@ export function createOverviewComponent(
     list.onSelect = (item) => done(intent(item.value, state.history));
     list.onCancel = () => done({ kind: "close" });
     const body: Component[] = [new Text(theme.fg("muted", header), 1, 0)];
+    const paused = state.status?.participants.filter((p) => p.paused) ?? [];
+    const pausedParticipant = paused.find((p) => p.id === state.status?.you) ?? paused[0];
+    if (pausedParticipant) body.push(new Text(theme.fg("warning", safeText(`${pausedParticipant.name}: automatic delivery paused · ${pausedParticipant.eligiblePending} eligible waiting\n${pausedParticipant.pause_reason}\n${pauseRecovery(pausedParticipant.pause_kind)}${paused.length > 1 ? `\n${paused.length - 1} more paused; select participants for details.` : ""}`)), 1, 0));
+    if (state.status?.room.paused) body.push(new Text(theme.fg("warning", "Room delivery paused · /team resume room"), 1, 0));
     if (state.statusError) body.push(new Text(theme.fg("warning", `Status: ${clean(state.statusError)}`), 1, 0));
     if (state.inboxError) body.push(new Text(theme.fg("warning", `Inbox: ${clean(state.inboxError)}`), 1, 0));
     body.push(list);
@@ -237,7 +242,7 @@ async function participantDetail(ctx: ExtensionCommandContext, status: Status): 
         list.onSelect = () => done();
         list.onCancel = () => done();
         return listComponent(frame(theme, participant ? `Participant · ${participant.name}` : "Participant", [
-            new Text(safeText(participant ? `${participant.role} · ${participant.presence}\n\n${participant.summary || "No work summary."}\n\n${participant.blocker || "No blocker."}` : "Unavailable"), 1, 0),
+            new Text(safeText(participant ? `${participant.role} · ${participant.presence}${participant.paused ? `\nAutomatic delivery paused · ${participant.eligiblePending} eligible waiting\n${participant.pause_reason}\n${pauseRecovery(participant.pause_kind)}` : ""}\n\n${participant.summary || "No work summary."}\n\n${participant.blocker || "No blocker."}` : "Unavailable"), 1, 0),
             list,
         ], "enter/esc back"), list, tui, () => done());
     }, overlay);

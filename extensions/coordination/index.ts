@@ -13,6 +13,8 @@ export default function coordination(pi: ExtensionAPI) {
 
     pi.on("session_start", (event, context) => runtime.sessionStart(event, context));
     pi.on("session_shutdown", () => runtime.shutdown());
+    pi.on("input", (event, context) => runtime.input(context, event.source, event.streamingBehavior));
+    pi.on("before_agent_start", (event, context) => runtime.beforeAgentStart(context, event.messageType));
     pi.on("agent_start", (event, context) => runtime.agentStarted(context, context.signal));
     pi.on("agent_end", (event, context) => runtime.agentEnded(context, event.messages));
     pi.on("agent_settled", (event, context) => runtime.agentSettled(context, event.aborted));

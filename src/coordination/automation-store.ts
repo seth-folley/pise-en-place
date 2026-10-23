@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
-import { fail, fields, MAX_FRAME_BYTES, text, type Message, type Params, type WorkerActor } from "./protocol.ts";
+import { fail, fields, flag, integer, MAX_FRAME_BYTES, text, type Message, type Params, type WorkerActor } from "./protocol.ts";
 
 export const THREAD_WAKE_LIMIT = null;
 export const ROOM_WAKE_LIMIT = 100;
@@ -18,6 +18,7 @@ export class AutomationStore {
     roomUsed(room: string): number {
         return this.one<{ n: number }>("SELECT count(*) n FROM activations WHERE room_id=? AND state!='cancelled' AND created_at>?", room, this.now() - WAKE_WINDOW_MS)!.n;
     }
+    eligiblePending(room: string, recipient: string): number { return this.candidates(room, recipient).length; }
     private candidates(room: string, recipient?: string) {
         return this.all<{ id: string; message_id: string; recipient_id: string; thread_id: string }>(`SELECT d.id,d.message_id,d.recipient_id,m.thread_id
             FROM deliveries d JOIN messages m ON m.id=d.message_id JOIN threads t ON t.id=m.thread_id
@@ -31,7 +32,8 @@ export class AutomationStore {
         return !!this.one<{ paused: number }>("SELECT (p.paused OR r.paused) paused FROM participants p JOIN rooms r ON r.id=p.room_id WHERE p.id=?", actor.participantId)!.paused;
     }
     dispatch(actor: WorkerActor, op: string, p: Params): unknown {
-        fields(p, op === "auto-reserve" ? ["roomId"] : op === "auto-finish" ? ["roomId", "activationId", "outcome", "entries"] : op === "auto-reconcile" ? ["roomId", "activationId", "entries"] : ["roomId", "activationId"]);
+        if (op === "auto-recovery-checkpoint" || op === "auto-recover") return this.recovery(actor, op, p);
+        fields(p, op === "auto-reserve" ? ["roomId"] : op === "auto-finish" ? ["roomId", "activationId", "outcome", "entries", "providerError"] : op === "auto-reconcile" ? ["roomId", "activationId", "entries"] : ["roomId", "activationId"]);
         if (op === "auto-reserve") {
             if (this.paused(actor) || this.roomUsed(actor.roomId) >= ROOM_WAKE_LIMIT) return null;
             if (this.one("SELECT id FROM activations WHERE participant_id=? AND state IN ('reserved','dispatched')", actor.participantId)) return null;
@@ -94,10 +96,37 @@ export class AutomationStore {
             const missing = this.one("SELECT id FROM deliveries WHERE activation_id=? AND state!='recorded'", id);
             const state = missing || outcome !== "complete" ? "uncertain" : "settled";
             this.run("UPDATE activations SET state=?,outcome=? WHERE id=?", state, outcome, id);
-            if (outcome !== "complete") this.run("UPDATE participants SET paused=1,pause_reason=? WHERE id=?", `Automatic run ${outcome}; resume explicitly`, actor.participantId);
+            if (outcome !== "complete") {
+                const recoverable = outcome === "error" && flag(p, "providerError") && !missing && a.generation === actor.generation;
+                // Never replace a newer human/conservative pause with a recoverable error pause.
+                this.run(`UPDATE participants SET paused=1,pause_reason=?,pause_kind=?,pause_revision=pause_revision+1,pause_activation_id=? WHERE id=? AND paused=0`,
+                    recoverable ? "Automatic provider error; successful human continuation or /team resume local required" : `Automatic run ${outcome}; inspect then /team resume local`,
+                    recoverable ? "provider_error" : outcome === "aborted" ? "aborted" : "uncertain", id, actor.participantId);
+            }
             return { state };
         }
         fail("OP", "Unknown activation operation.");
+    }
+    /** Host-only: checkpoint before a human run, compare-and-clear only after proven success. */
+    private recovery(actor: WorkerActor, op: string, p: Params): unknown {
+        fields(p, op === "auto-recovery-checkpoint" ? ["roomId"] : ["roomId", "activationId", "pauseRevision", "roomPauseRevision", "generation"]);
+        const participant = this.one<{ paused: number; pause_kind: string; pause_revision: number; pause_activation_id: string | null }>("SELECT * FROM participants WHERE id=?", actor.participantId)!;
+        const room = this.one<{ paused: number; pause_revision: number }>("SELECT * FROM rooms WHERE id=?", actor.roomId)!;
+        const activation = this.one<Row & { outcome: string }>("SELECT * FROM activations WHERE id=?", participant.pause_activation_id);
+        const safe = participant.paused && participant.pause_kind === "provider_error" && !room.paused && activation &&
+            activation.participant_id === actor.participantId && activation.session_id === actor.sessionId && activation.generation === actor.generation &&
+            activation.state === "uncertain" && activation.outcome === "error" &&
+            !this.one("SELECT id FROM deliveries WHERE activation_id=? AND state!='recorded'", activation.id) &&
+            !this.one("SELECT id FROM deliveries WHERE recipient_id=? AND state IN ('uncertain','claimed','queued')", actor.participantId);
+        if (op === "auto-recovery-checkpoint") return safe ? { activationId: activation.id, pauseRevision: participant.pause_revision, roomPauseRevision: room.pause_revision, generation: actor.generation } : null;
+        const matches = text(p, "activationId", 100) === participant.pause_activation_id &&
+            integer(p, "pauseRevision", -1, Number.MAX_SAFE_INTEGER) === participant.pause_revision &&
+            integer(p, "roomPauseRevision", -1, Number.MAX_SAFE_INTEGER) === room.pause_revision &&
+            integer(p, "generation", -1, Number.MAX_SAFE_INTEGER) === actor.generation;
+        if (!safe || !matches) return { resumed: false };
+        this.run("UPDATE participants SET paused=0,pause_reason='',pause_kind='none',pause_activation_id=NULL,pause_revision=pause_revision+1 WHERE id=?", actor.participantId);
+        this.run("INSERT INTO events(room_id,kind,target_id,details,created_at) VALUES(?,'automatic-error-recovered',?,'{}',?)", actor.roomId, actor.participantId, this.now());
+        return { resumed: true };
     }
     private cancel(a: Row): void {
         this.run("UPDATE activations SET state='cancelled' WHERE id=?", a.id);
@@ -109,11 +138,25 @@ export class AutomationStore {
 
 /** Conservative recovery: an unproven automatic run must not replay or wake after an abort/crash. */
 export function interruptActivations(db: DatabaseSync, participantId?: string): void {
+    // Rebinding/reconnect invalidates the connection-generation fence even if no run is active.
+    db.prepare(`UPDATE participants SET pause_kind='uncertain',pause_reason='Provider-error recovery binding changed; inspect then /team resume local',
+        pause_activation_id=NULL,pause_revision=pause_revision+1 WHERE paused=1 AND pause_kind='provider_error'${participantId ? " AND id=?" : ""}`).run(...(participantId ? [participantId] : []));
     const condition = participantId ? " AND participant_id=?" : "";
     const args = participantId ? [participantId] : [];
-    db.prepare(`UPDATE participants SET paused=1,pause_reason='Automatic run interrupted; inspect and resume explicitly'
+    db.prepare(`UPDATE participants SET paused=1,pause_reason='Automatic run interrupted; inspect then /team resume local',pause_kind='uncertain',pause_activation_id=NULL,pause_revision=pause_revision+1
         WHERE id IN (SELECT participant_id FROM activations WHERE state IN ('reserved','dispatched')${condition})`).run(...args);
     db.prepare(`UPDATE activations SET state='uncertain',outcome='unknown' WHERE state IN ('reserved','dispatched')${condition}`).run(...args);
+}
+
+export function migrateRecovery(db: DatabaseSync): void {
+    db.exec(`
+        ALTER TABLE rooms ADD COLUMN pause_revision INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE participants ADD COLUMN pause_kind TEXT NOT NULL DEFAULT 'none';
+        ALTER TABLE participants ADD COLUMN pause_revision INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE participants ADD COLUMN pause_activation_id TEXT;
+        UPDATE participants SET pause_kind=CASE WHEN pause_reason='Paused by user' THEN 'manual' ELSE 'uncertain' END WHERE paused=1;
+        PRAGMA user_version=3;
+    `);
 }
 
 export function migrateAutomation(db: DatabaseSync): void {

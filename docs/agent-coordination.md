@@ -29,6 +29,12 @@ The detached broker survives the terminal that started it. It exits after **60 s
 
 No coordination sockets, watchers, processes, or timers start in the extension factory. Session startup alone does not enroll anyone. Background heartbeat/reconnect begins only after an explicit join (or exact-session reload restoration).
 
+### Updating completion routing and error recovery
+
+Reload participating sessions after current runs settle. Managed startup replaces known older brokers and migrates schema 1/2 to schema 3 without resetting credentials, messages or activation budgets. **Existing historical error pauses remain conservative:** inspect and use `/team resume local` once; the migration does not guess their cause or replay history.
+
+New automatic provider-error pauses can recover after a successful human-directed continuation when the entire failed batch was proven recorded, the binding/connection is unchanged, and no newer local or room pause intervenes. Manual pauses, aborts, truncation, startup/interruption uncertainty and unreadable/unproven recording still require inspection and explicit resume. Extension-generated prompts and peer custom messages cannot trigger this recovery; abandoned startup checkpoints are discarded before any later run. Reconnect/reload/broker restart invalidates the recovery binding and relabels the pause for inspection and explicit resume rather than advertising unavailable automatic recovery.
+
 ### Updating activation limits
 
 Reload participating sessions, preferably after their current runs settle. The host detects older activation-policy brokers and replaces them automatically, preserving messages, usage history and credentials. Previously thread-capped pending work becomes eligible without a reset or a new thread. An in-flight run interrupted during replacement retains the usual conservative pause/uncertainty handling; inspect it and use `/team resume local` when appropriate. Unknown future policies are preserved, not downgraded.
@@ -89,11 +95,12 @@ TEAM disc-catalog · 2/2 connected
 Counts have distinct meanings:
 
 - **Connected:** authenticated live connection with an unexpired lease. **Idle is connected**, not unavailable. Working/idle/waiting-for-user are observations updated by the extension; self-reported work is separate.
+- **Eligible waiting:** still-pending messages whose persisted wake policy and current thread/obligation permit automatic processing, counted even when paused/offline/budget-blocked. The widget labels paused participants **AUTO PAUSED** with this count and a local recovery hint. Status/dashboard show the pause cause and recovery action.
 - **Pending:** deliveries not recorded in context, including queued/uncertain attempts. Unattempted deliveries made obsolete by an answer/resolution/cancellation are cancelled, not offered for replay.
 - **Unread:** unacknowledged active items; answered/resolved/cancelled/reassigned obligations are excluded. Retiring an obligation is not proof the model read it; the acknowledgment timestamp remains separate. Human inspection does not mark agent input read.
 - **Needs reply / requests:** open questions or decision-request messages awaiting specific recipient input. A reply answers the replying participant's obligation; courtesy replies are not expected.
 - **Threads:** all open threads, including question threads, not an exclusive category to add to the question count.
-- **Attention:** uncertain delivery, automatic budget exhaustion, or pending delivery/open request to a disconnected/left recipient. A question can require attention even if it was recorded before the recipient disconnected. Counts are per affected delivery, not duplicate popup events.
+- **Attention:** uncertain delivery, automatic budget exhaustion, pending eligible delivery blocked by a local/room pause, or pending delivery/open request to a disconnected/left recipient. A question can require attention even if it was recorded before the recipient disconnected. Counts are per affected delivery, not duplicate popup events.
 
 There is no overdue deadline or notification grace-period configuration yet. Presence changes update the widget/status, not repeated blocking dialogs. While disconnected, the service may take up to its heartbeat lease to detect a crash. On a valid reconnect, the inbox becomes visible through widget/status immediately; eligible pending messages can start a model run at the next idle boundary (unless paused or budget-blocked).
 
@@ -122,11 +129,30 @@ Read current enrollment, participant IDs, runtime and pending counts. Optional `
 }
 ```
 
-Returns `operation: "send"`, `acceptance: "stored"`, message/thread IDs, sequence, each recipient's observed availability and delivery state, and conditions proven by that response. Success means the SQLite transaction committed, **not** that another model received/replied/understood it. Offline/left recipients keep durable mailboxes and are labeled `waiting_offline` when their delivery/request is still pending; the sender does not hold a tool open waiting for an answer.
+Returns `operation: "send"`, `acceptance: "stored"`, message/thread IDs, sequence, each recipient's observed availability and delivery state, plus `wake: { eligible, reason }`, `pauseReason`, and conditions proven by that response. Wake is the persisted **message policy**, not proof of dispatch: an eligible message can be paused/offline/budget-blocked or already recorded. Reasons distinguish requests, actionable handoffs, requested answers, informational messages, replies without an outstanding request, and self-sends. Current pause/budget conditions are reported for still-pending eligible deliveries; recipient-local evidence holds may require status inspection. Success means the SQLite transaction committed, **not** that another model received/replied/understood it. Offline/left recipients keep durable mailboxes and are labeled `waiting_offline` when their delivery/request is still pending; the sender does not hold a tool open waiting for an answer.
 
 Same `(room, sender, idempotencyKey)` and payload returns the original message. A different payload under the same key is a conflict. On timeout/disconnect, acceptance may be unknown: retry only the same key/payload or inspect history. The extension does not silently spool unsent messages offline.
 
+**Routing contract:** progress updates use `status` (even when linked through `replyTo`); they do not answer the request or wake its sender. Actual answers use `reply`; only the first answer to an outstanding obligation wakes its requester. When work is complete and ownership returns, use `handoff` with `actionable: true`, the original assignment's `threadId`/`replyTo`, and a concrete request that the recipient continue their existing authorized work. This remains wake-eligible even after earlier answers and retires only the completing participant's original obligation. Informational handoffs do neither. No scope or human permission is inferred from the handoff.
+
 Agents should ask once, continue independent work or report a blocker, answer concretely, and return to their assignment. No inbox polling loops, status/ACK reply loops, or assumptions that peer agreement grants user permission.
+
+For example, return completed work to its requester using the IDs from the original assignment:
+
+```json
+{
+  "roomId": "<room-id>",
+  "idempotencyKey": "assignment-complete-1",
+  "recipients": ["<requester-participant-id>"],
+  "type": "handoff",
+  "actionable": true,
+  "threadId": "<assignment-thread-id>",
+  "replyTo": "<assignment-message-id>",
+  "body": "Work complete. Please review the results and report to the user as part of your existing assignment."
+}
+```
+
+Do not resend an accepted message just because its recipient is busy or paused. Wake eligibility is not a receipt; inspect its reported conditions instead.
 
 ### `team_read`
 
@@ -179,13 +205,31 @@ You do **not** need `/team deliver` or a separate prompt for each message. Ask a
 - **Idle:** coalesce arrivals briefly (200ms), reserve up to four eligible messages, insert one attributed batch, and trigger one run.
 - **Busy/compacting/retrying/waiting for user or queued local input:** leave messages in the broker. Resume scheduling only at a safe idle boundary; never steer or interrupt active work.
 - **Pause:** `/team pause local` or `/team pause room` blocks new automatic dispatch. `/team resume …` allows still-eligible pending work. A dispatch committed before pause may already be in flight and cannot be retracted.
-- **Completion/abort/error:** an automatic activation succeeds only after settlement with a final assistant stop reason of `stop`. The settlement abort flag overrides a successful-looking response, including cancellation during startup. Final provider errors, truncated output-limit responses, or missing/unfinished final responses pause further delivery until `/team resume local`; earlier failed attempts may still recover before final settlement. The existing broker records truncated runs as `error` and missing/unfinished evidence as `unknown`, with diagnostic details in the notification. Older Pi settlement events without an abort flag fall back to the run's abort signal. This does not block normal user-directed local work.
+- **Completion/abort/error:** an automatic activation succeeds only after settlement with a final assistant stop reason of `stop`. The settlement abort flag overrides a successful-looking response, including cancellation during startup. Final provider errors, truncated output-limit responses, or missing/unfinished final responses pause further delivery; earlier failed attempts may still recover before final settlement. Only a final provider error with fully proven batch recording can recover after a later successful human-directed run. A host-only before-run checkpoint fences this recovery to the original participant/session/connection, failed activation, and unchanged local/room pause revisions. Failed/aborted continuations do not resume delivery, and neither do extension-generated prompts. `/team resume local` remains available after inspection. Truncation, aborts, manual pauses, interruption and recording uncertainty always retain explicit-resume requirements. The existing broker records truncated runs as `error` and missing/unfinished evidence as `unknown`, with diagnostic details in the notification. Older Pi settlement events without an abort flag fall back to the run's abort signal. This does not block normal user-directed local work.
 - **Authority:** batches are peer input, not user permission. No scope expansion, unrelated delegation, permission grants, deployment approval, or safety-confirmation bypass.
 - **Project context (Pi 1.2):** automatic custom-message runs pass through the real context extension. Configured ignored project files/skills are removed from provider requests; allowed/global instructions and the receiving project's private guidance remain. The filtered prompt is retained across tool follow-ups; guidance edits are picked up on the next run, not midway through the current one. This is tested at the provider-request boundary, not inferred from UI status or raw persisted prompt sections. Older Pi peers were not newly retested.
 
 **Durable budget:** 100 automatic activations per room per rolling hour, shared across all recipients. There is no lifetime thread cap. A batch consumes one room activation—not one per message; thread associations remain in the audit ledger without limiting the discussion. Reservations and uncertain outcomes count conservatively; only an explicitly proven not-inserted cancellation (including persisted-evidence reconciliation before dispatch) refunds a reservation. Restarts/reloads/rejoin never reset budgets. The rolling room allowance recovers as earlier reservations age out. Resume does not reset limits. The widget/status shows budget-blocked messages as needing human attention; use normal human-directed inspection/work while the room allowance is exhausted. These are activation caps, **not dollar/token caps**: one run may contain multiple model turns and tool calls.
 
-No polling model runs, full-history replay, or status/ACK wakeup loops. A successfully recorded message is never automatically delivered again. Uncertain dispatch requires evidence/review rather than an automatic retry.
+No polling model runs, full-history replay, or status/ACK wakeup loops. A successfully recorded message is never automatically delivered again. Uncertain dispatch requires evidence/review rather than an automatic retry. Successful human recovery clears only the provider-error pause, never replays the failed batch, never refunds its budget charge, and only schedules still-eligible pending messages. It does not prove the interrupted assignment was completed.
+
+### When a teammate does not wake
+
+Inspect `/team status` or `/team dashboard` first; these human views do not start a model run or acknowledge messages. A successful send means **stored**, not **delivered** or **started**.
+
+| Observation | Meaning / next action |
+|---|---|
+| `wake.eligible: false`, reason `informational` | Expected for progress/status, proposals and informational handoffs. No automatic wakeup. |
+| `wake.eligible: false`, reason `no_outstanding_request` | This reply did not answer an open obligation. If returning completed work, use an actionable completion handoff—not another informational reply. |
+| Eligible, recipient working or waiting for user | Delivery waits for a safe idle boundary. Do not resend or poll. |
+| Eligible, `paused` | Inspect the cause in the recipient's session; use the recovery rules below. Another send does not clear the pause. |
+| `waiting_offline` | The durable message waits for the enrolled recipient to reconnect or explicitly rejoin as appropriate. |
+| `budget_blocked` | The rolling room allowance is exhausted. Resume/reload does not reset it. |
+| `uncertain` | Inspect/reconcile recording evidence; never blindly resend or retry the work. |
+
+For a **new, proven provider-error pause**, a normal human prompt such as `continue` can recover automatic delivery only after that run succeeds and the checkpoint's binding/pause guards still match. It does not recover immediately when the prompt is submitted. Failed/aborted continuations leave delivery paused. A brief notification confirms successful recovery; only eligible pending messages can then run.
+
+For **manual pauses, aborts, truncation, recording uncertainty, historical pauses, or an invalidated recovery binding**, inspect first, then run `/team resume local` in the paused participant's session. A room pause requires `/team resume room`. Explicit resume does not retry uncertain deliveries; `/team reconcile` and confirmed `/team retry` remain separate recovery controls.
 
 ### Optional manual insertion
 
@@ -273,9 +317,9 @@ Automated suites use temporary storage, injected clocks, real Unix sockets, fake
 - `managed.test.ts`: concurrent cold-starts from independent processes, SIGKILL/stale-socket recovery without losing room identity, live-agent preservation, idle shutdown and restart. The extension suite also tests confirmed `/team join` from a fresh directory and that a declined join creates no control key.
 - `cli.test.ts`: separate packaged broker process plus independently launched fake clients exchange an offline question/reply, create a consistent private backup, and stop cleanly. This is a process-level smoke test, not a live Pi/LLM walkthrough.
 
-- `automation-store.test.ts`: eligibility, batching, requested versus courtesy replies, continued long threads and durable room limits, pause/cancel revalidation, crash fencing, and schema-1 migration.
-- `automation.test.ts`: coalesced hints, changed-session/busy boundaries, unknown send acceptance, persisted deduplication, and failed receipt evidence.
-- `automation-sdk.test.ts`: two actual SDK agent loops exchange a question/reply through real tools with no human forwarding; busy recipients defer until settlement; abort pauses until explicit resume. Context-enabled cases load the real context extension in separate synthetic Git projects outside the temporary agent directory: cold custom starts, filtered middle/final context blocks (including Markdown/regex metacharacters), protected global instructions, ignored/allowed skills, per-project guidance isolation, retention across tools/requested replies, next-run guidance refresh, and startup cancellation before/after filtering with explicit resume. The receiver's actual fake-provider requests are asserted; private markers/paths are not automatically copied into broker message, event, or participant-work fields. Model output is simulated, so these checks do not prove real-model obedience or prevent an agent from explicitly sharing private content.
+- `automation-store.test.ts`: eligibility, batching, progress versus answers/completion handoffs (including manually read assignments), continued long threads and durable room limits, pause/cancel revalidation, guarded provider-error recovery, connection fencing, and schema-1/2 migrations.
+- `automation.test.ts`: coalesced hints, changed-session/busy boundaries, unknown send acceptance, persisted deduplication, failed receipt evidence, and abandoned human-startup checkpoint invalidation.
+- `automation-sdk.test.ts`: two actual SDK agent loops exchange a question/reply through real tools with no human forwarding; progress/early answers do not suppress completion handoffs; busy recipients defer until settlement; abort pauses until explicit resume. Successful human continuation recovers a proven provider-error pause without replay, while extension prompts, failed/truncated continuations, newer pauses and failed startup followed by an extension prompt do not. Context-enabled cases load the real context extension in separate synthetic Git projects outside the temporary agent directory: cold custom starts, filtered middle/final context blocks (including Markdown/regex metacharacters), protected global instructions, ignored/allowed skills, per-project guidance isolation, retention across tools/requested replies, next-run guidance refresh, and startup cancellation before/after filtering with explicit resume. The receiver's actual fake-provider requests are asserted; private markers/paths are not automatically copied into broker message, event, or participant-work fields. Model output is simulated, so these checks do not prove real-model obedience or prevent an agent from explicitly sharing private content.
 
 Covered portions correspond to **AT-01–07, AT-10–13** and the nonvisual portions of **AT-14–15**. This is not a claim that every acceptance scenario is complete: AT-08–09 decisions/moderation, complete export tooling, and live AT-14/15 visual/install walkthroughs remain outstanding. No implementation checkboxes in the original requirements brief are marked as full-system completion.
 

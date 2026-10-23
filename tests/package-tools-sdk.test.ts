@@ -15,13 +15,13 @@ const message: Message = {
 	id: "message-1", room_id: "room-1", thread_id: "thread-1", sequence: 1, sender_id: "self", author_name: "self", author_role: "worker", author_kind: "peer",
 	actionable: false, type: "status", body: "PRIVATE_BODY_FOR_FULL_READ\u0085", reply_to: null, references: ["reference"], created_at: 123,
 	subject: "Subject", thread_state: "open", deliveries: [{ id: "PRIVATE_DELIVERY_ID", message_id: "message-1", recipient_id: "peer", recipientName: "peer", presence: "connected",
-		state: "pending", obligation: "none", acknowledged_at: null, attempt_id: "PRIVATE_ATTEMPT", session_id: "PRIVATE_SESSION", generation: 1, entry_id: null, error: null }],
+		state: "pending", obligation: "none", acknowledged_at: null, attempt_id: "PRIVATE_ATTEMPT", session_id: "PRIVATE_SESSION", generation: 1, entry_id: null, error: null, wake: { eligible: false, reason: "informational" }, pauseReason: "", conditions: [] }],
 };
 const status: Status = {
 	room: { id: "room-1", name: "synthetic", paused: 0 }, you: "self", questions: 0, discussions: 0, attention: 0, observedAt: 123,
 	automation: { roomUsed: 0, roomLimit: 100, threadLimit: null, blocked: 0 },
 	participants: [{ id: "self", room_id: "room-1", name: "self", role: "worker", joined: 1, paused: 0, runtime: "idle", last_seen: 123,
-		summary: "working", blocker: "", pause_reason: "", presence: "connected", pending: 0, unread: 0, needsReply: 0, workTruncated: false }],
+		summary: "working", blocker: "", pause_reason: "", pause_kind: "none", eligiblePending: 0, presence: "connected", pending: 0, unread: 0, needsReply: 0, workTruncated: false }],
 };
 
 const cleanup: Array<() => Promise<void>> = [];

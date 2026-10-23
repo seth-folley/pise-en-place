@@ -77,6 +77,16 @@ describe("fake Pi adapter: no LLM credentials or model calls", () => {
         expect(await findPersistedEntry(undefined, b, s.m.id)).toBeUndefined();
         expect(await findPersistedEntry(`${dir}/missing`, b, s.m.id)).toBeUndefined();
     });
+    it("exposes paused eligible work and a concrete recovery action without claiming informational messages will wake", () => {
+        const s = setup();
+        s.store.dispatch({ kind: "control" }, "pause", { roomId: s.b.roomId, participantId: s.b.participantId, paused: true });
+        const status = s.store.dispatch(s.backend, "status", { roomId: s.b.roomId }) as Status;
+        const widget = widgetLines(status, false, "catalog").join("\n");
+        expect(widget).toContain("AUTO PAUSED · 1 eligible waiting");
+        expect(widget).toContain("/team resume local");
+        expect(statusText(status)).toMatch(/Pause reason: Paused by user[\s\S]*Recovery:.*\/team resume local/);
+        expect(status.attention).toBe(1);
+    });
     it("renders bounded compact presence without equating idle to disconnected or stale data to live", () => {
         const s = setup(); s.store.dispatch(s.backend, "heartbeat", { roomId: s.b.roomId, runtime: "idle" });
         const status = s.store.dispatch(s.app, "status", { roomId: s.a.roomId }) as Status;

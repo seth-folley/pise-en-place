@@ -1,7 +1,7 @@
 import { AgentCompletionTracker } from "../shared/agent-completion.ts";
 import type { Activation } from "./automation-store.ts";
 import { peerContent, type DeliveryTransport, type Marker } from "./delivery.ts";
-import type { Binding } from "./protocol.ts";
+import type { Binding, RecoveryCheckpoint } from "./protocol.ts";
 
 export { PEER_BATCH_TYPE } from "./delivery.ts";
 export interface BatchMarker { activationId: string; messages: Marker[] }
@@ -24,6 +24,8 @@ export class AutomaticDelivery {
     private disposed = false;
     private active?: Active;
     private held = false;
+    private recoveryBlocked = false;
+    private human?: { checkpoint: RecoveryCheckpoint; completion: AgentCompletionTracker; signalAborted: boolean; abortCleanup?: () => void };
     constructor(private host: Host, private batchDelay = 200, private startTimeout = 10_000) {}
     kick(): void {
         if (this.disposed || this.timer || this.busy || this.active || this.held || !this.host.ready()) return;
@@ -31,7 +33,16 @@ export class AutomaticDelivery {
         this.timer.unref();
     }
     get isHeld(): boolean { return this.held; }
-    resume(): void { this.held = false; this.kick(); }
+    resume(): void { this.held = false; this.recoveryBlocked = false; this.kick(); }
+    async beforeRun(humanDirected: boolean): Promise<void> {
+        // Preparation can fail before agent_start/settlement. No later run may inherit its checkpoint.
+        this.human?.abortCleanup?.(); this.human = undefined;
+        if (!humanDirected || this.disposed || this.active || this.recoveryBlocked) return;
+        try {
+            const checkpoint = await this.host.transport()?.call("auto-recovery-checkpoint", { roomId: this.host.binding.roomId });
+            if (checkpoint && !this.disposed) this.human = { checkpoint, completion: new AgentCompletionTracker(), signalAborted: false };
+        } catch { /* A failed checkpoint cannot grant automatic recovery; human work still proceeds. */ }
+    }
     private ready(): boolean { return !this.disposed && !this.held && this.host.ready(); }
     private async pump(): Promise<void> {
         const transport = this.host.transport();
@@ -53,7 +64,7 @@ export class AutomaticDelivery {
             } catch (error) {
                 // Repeated evidence failures must not churn reservations or wake a model.
                 // Hold locally until explicit resume; absence/error never implies recording.
-                this.held = true;
+                this.held = true; this.recoveryBlocked = true;
                 throw error;
             }
             if (entries.length) {
@@ -94,21 +105,23 @@ export class AutomaticDelivery {
         return transport.call("auto-cancel", { roomId: this.host.binding.roomId, activationId: batch.id });
     }
     agentStarted(signal?: AbortSignal): void {
-        const active = this.active;
-        if (!active?.submitted) return;
-        active.started = true;
-        if (this.watchdog) clearTimeout(this.watchdog); this.watchdog = undefined;
+        const active = this.active ?? this.human;
+        if (!active) return;
+        if ("submitted" in active) {
+            active.started = true;
+            if (this.watchdog) clearTimeout(this.watchdog); this.watchdog = undefined;
+        }
         active.abortCleanup?.();
         active.completion.observe({ type: "agent_start" });
         active.signalAborted = signal?.aborted ?? false;
         if (signal && !signal.aborted) {
-            const aborted = () => { if (this.active === active) active.signalAborted = true; };
+            const aborted = () => { if (this.active === active || this.human === active) active.signalAborted = true; };
             signal.addEventListener("abort", aborted, { once: true });
             active.abortCleanup = () => signal.removeEventListener("abort", aborted);
         }
     }
     agentEnded(messages: readonly { role: string; stopReason?: string; errorMessage?: string }[]): void {
-        if (this.active?.submitted) this.active.completion.observe({ type: "agent_end", messages });
+        (this.active ?? this.human)?.completion.observe({ type: "agent_end", messages });
     }
     async settled(aborted?: boolean): Promise<void> {
         const active = this.active;
@@ -117,17 +130,31 @@ export class AutomaticDelivery {
             const completion = active.completion.outcome({ aborted: aborted === undefined && active.signalAborted });
             const outcome: Outcome = completion === "completed" ? "complete"
                 : completion === "aborted" ? "aborted" : completion === "incomplete" ? "unknown" : "error";
-            await this.finish(outcome, active.completion.description(completion));
+            await this.finish(outcome, active.completion.description(completion), completion === "error");
+        } else if (this.human) {
+            const human = this.human; this.human = undefined;
+            human.abortCleanup?.();
+            human.completion.observe({ type: "agent_settled", aborted });
+            if (human.completion.outcome({ aborted: aborted === undefined && human.signalAborted }) === "completed" && !this.disposed && !this.recoveryBlocked) {
+                try {
+                    const result = await this.host.transport()?.call("auto-recover", { roomId: this.host.binding.roomId, ...human.checkpoint });
+                    if (result?.resumed && !this.disposed) {
+                        this.held = false;
+                        this.host.notify("Team · Automatic delivery resumed after successful human continuation. Only eligible pending messages will run; the failed batch will not replay.");
+                        this.host.changed();
+                    }
+                } catch { /* Leave the durable pause and local hold intact; explicit resume remains available. */ }
+            }
         }
         this.kick();
     }
     private finishing = false;
-    private async finish(outcome: Outcome, detail?: string): Promise<void> {
+    private async finish(outcome: Outcome, detail?: string, providerError = false): Promise<void> {
         const active = this.active;
         if (!active || this.finishing || this.disposed) return;
         this.finishing = true;
         if (this.watchdog) clearTimeout(this.watchdog); this.watchdog = undefined;
-        if (outcome !== "complete") this.held = true;
+        if (outcome !== "complete") { this.held = true; if (!providerError) this.recoveryBlocked = true; }
         try {
             const entries = [] as { messageId: string; entryId: string }[];
             for (const m of active.batch.messages) {
@@ -136,21 +163,23 @@ export class AutomaticDelivery {
                     if (entryId) entries.push({ messageId: m.id, entryId });
                 } catch {
                     if (outcome === "complete") { outcome = "unknown"; detail = "Persisted session evidence could not be read."; }
-                    this.held = true;
+                    this.held = true; this.recoveryBlocked = true;
                 }
             }
             if (entries.length !== active.batch.messages.length) {
                 const issue = "Persisted session recording could not be proven for the full batch.";
                 detail = outcome === "complete" ? issue : [detail, issue].filter(Boolean).join(" ");
                 if (outcome === "complete") outcome = "unknown";
-                this.held = true;
+                this.held = true; this.recoveryBlocked = true;
             }
             const transport = this.host.transport();
             if (!transport) throw new Error("Broker disconnected before automatic run receipt.");
-            await transport.call("auto-finish", { roomId: this.host.binding.roomId, activationId: active.batch.id, outcome, entries });
-            if (outcome !== "complete") this.host.notify(`Team · UNCERTAIN · PAUSED — Automatic run ${outcome}.${detail ? ` ${detail}` : ""} Inspect /team status, then /team resume local when ready.`);
+            await transport.call("auto-finish", { roomId: this.host.binding.roomId, activationId: active.batch.id, outcome, entries, providerError: providerError && !this.recoveryBlocked });
+            if (outcome !== "complete") this.host.notify(providerError && !this.recoveryBlocked
+                ? `Team · AUTO PAUSED — Provider error; batch recording is proven, not work completion.${detail ? ` ${detail}` : ""} A successful human continuation may resume pending delivery, or inspect /team status then /team resume local. Failed work will not replay.`
+                : `Team · UNCERTAIN · PAUSED — Automatic run ${outcome}.${detail ? ` ${detail}` : ""} Inspect /team status, then /team resume local when ready.`);
         } catch (e) {
-            this.held = true;
+            this.held = true; this.recoveryBlocked = true;
             if (!this.disposed) this.host.notify(`Team · UNCERTAIN · PAUSED — Automatic outcome could not be reconciled. Inspect/reconcile before resuming. ${e instanceof Error ? e.message : String(e)}`);
         } finally {
             active.abortCleanup?.(); this.active = undefined; this.finishing = false;
@@ -160,6 +189,7 @@ export class AutomaticDelivery {
     dispose(): void {
         this.disposed = true;
         this.active?.abortCleanup?.(); this.active = undefined;
+        this.human?.abortCleanup?.(); this.human = undefined;
         if (this.timer) clearTimeout(this.timer);
         if (this.watchdog) clearTimeout(this.watchdog);
     }

@@ -1,8 +1,8 @@
-import { safeText, type DeliveryState, type Message, type MessageSummary, type Obligation, type Page, type Runtime, type Status } from "./protocol.ts";
+import { safeText, type DeliveryCondition, type WakePolicy, type DeliveryState, type Message, type MessageSummary, type Obligation, type Page, type Runtime, type Status } from "./protocol.ts";
 
 export const TEAM_TOOL_RESULT_SCHEMA = "team-tool-result/v1" as const;
 export const MAX_TEAM_TOOL_RESULT_BYTES = 40 * 1024;
-export type TeamCondition = "waiting_offline" | "budget_blocked" | "paused" | "uncertain";
+export type TeamCondition = DeliveryCondition;
 type ToolOperation = "status" | "send" | "read" | "ack";
 
 interface ToolResultBase {
@@ -14,6 +14,8 @@ interface ToolResultBase {
 interface DeliveryResult {
     recipient: { id: string; name: string };
     presence: string;
+    wake: WakePolicy;
+    pauseReason: string;
     state: DeliveryState;
     obligation: Obligation;
     acknowledged: boolean;
@@ -47,7 +49,7 @@ export interface StatusToolResult extends ToolResultBase {
     automation: { roomUsed: number; roomLimit: number; threadLimit: number | null; blocked: number; localHold: boolean };
     participants: Array<{
         id: string; name: string; role: string; presence: "connected" | "disconnected" | "left"; runtime: Runtime;
-        paused: boolean; pauseReason: string; lastSeen: number; counts: { pending: number; unread: number; needsReply: number };
+        paused: boolean; pauseReason: string; recovery: "human_continuation_or_explicit_resume" | "inspect_then_explicit_resume" | null; lastSeen: number; counts: { pending: number; eligiblePending: number; unread: number; needsReply: number };
         work: { summary: string; blocker: string; truncated: boolean; omitted?: true }; conditions: TeamCondition[];
     }>;
     omissions?: { participantWork: number };
@@ -84,10 +86,10 @@ export type TeamToolOutput = TeamToolResult | TruncatedToolResult;
 
 function uniqueConditions(values: TeamCondition[]): TeamCondition[] { return [...new Set(values)]; }
 function deliveryConditions(delivery: Message["deliveries"][number]): TeamCondition[] {
-    const conditions: TeamCondition[] = [];
+    const conditions: TeamCondition[] = [...delivery.conditions];
     if (delivery.state === "uncertain") conditions.push("uncertain");
     if (delivery.presence !== "connected" && (delivery.state === "pending" || delivery.obligation === "open")) conditions.push("waiting_offline");
-    return conditions;
+    return uniqueConditions(conditions);
 }
 function messageResult(message: Message | MessageSummary, body: boolean): MessageResult {
     return {
@@ -105,6 +107,8 @@ function messageResult(message: Message | MessageSummary, body: boolean): Messag
         deliveries: message.deliveries.map((delivery) => ({
             recipient: { id: delivery.recipient_id, name: delivery.recipientName },
             presence: delivery.presence,
+            wake: delivery.wake,
+            pauseReason: delivery.pauseReason,
             state: delivery.state,
             obligation: delivery.obligation,
             acknowledged: delivery.acknowledged_at !== null,
@@ -128,7 +132,7 @@ export function statusToolResult(status: Status, localHold = false, localDeliver
         schema: TEAM_TOOL_RESULT_SCHEMA,
         operation: "status",
         conditions,
-        guidance: "Use IDs exactly. Idle is connected availability, not permission to poll or wait for replies.",
+        guidance: "Use IDs exactly. Idle is connected availability, not permission to poll or wait for replies. For paused delivery, inspect/reconcile then /team resume local in that participant's session (/team resume room for a room pause). Only proven provider-error pauses may also recover after a successful human-directed continuation with no newer pause; failed work never replays.",
         room: { id: status.room.id, name: status.room.name, paused: !!status.room.paused },
         selfParticipantId: status.you,
         observedAt: status.observedAt,
@@ -142,8 +146,9 @@ export function statusToolResult(status: Status, localHold = false, localDeliver
             runtime: participant.runtime,
             paused: !!participant.paused,
             pauseReason: participant.pause_reason,
+            recovery: !participant.paused ? null : participant.pause_kind === "provider_error" ? "human_continuation_or_explicit_resume" : "inspect_then_explicit_resume",
             lastSeen: participant.last_seen,
-            counts: { pending: participant.pending, unread: participant.unread, needsReply: participant.needsReply },
+            counts: { pending: participant.pending, eligiblePending: participant.eligiblePending, unread: participant.unread, needsReply: participant.needsReply },
             work: { summary: participant.summary, blocker: participant.blocker, truncated: participant.workTruncated },
             conditions: participant.paused ? ["paused"] : [],
         })),
@@ -156,7 +161,7 @@ export function sendToolResult(message: Message, idempotencyKey: string): SendTo
         acceptance: "stored",
         idempotencyKey,
         conditions: messageConditions(message),
-        guidance: "Stored durably; this does not prove delivery, understanding, or a model reply. Do not wait or poll.",
+        guidance: "Stored durably, not a wakeup receipt. Each delivery's wake is message-policy eligibility, not proof of a run; conditions report current blockers. Informational messages and replies without an outstanding request will not wake peers. Progress uses status; completion/ownership return uses actionable handoff linked by replyTo. Do not wait or poll.",
         message: messageResult(message, false),
     };
 }
