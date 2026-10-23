@@ -1,9 +1,12 @@
 import { estimateTokens, type ExtensionAPI, type ExtensionContext, type CustomMessageEntryDraft } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { AUTOCOMPACT_STATUS_EVENT, AUTOCOMPACT_STATUS_REQUEST, AUTOCOMPACT_SYMBOL } from "../../../src/shared/autocompact-status.ts";
-import { configPath, defaults, loadConfig, saveConfig, type AutoCompactConfig } from "./config.ts";
+import { configPath, defaults, loadConfig, parseConfig, saveConfig, type AutoCompactConfig } from "./config.ts";
 import { CompactionCycle, effectiveCeiling } from "./policy.ts";
 import { estimateProjectedTokens, MAX_HANDOFF_NOTE_CHARS, summarize } from "./summary.ts";
+
+const SESSION_CEILING_ENTRY = "autocompact-session-ceiling";
+const commandUsage = "Usage: /autocompact [status|on|off|ceiling <tokens> [--session]]";
 
 function contextMessage(content: string): CustomMessageEntryDraft {
     return { type: "custom_message", customType: "autocompact", content, display: false };
@@ -11,6 +14,8 @@ function contextMessage(content: string): CustomMessageEntryDraft {
 
 export default function autoCompact(pi: ExtensionAPI): void {
     let config: AutoCompactConfig = { ...defaults };
+    let sessionCeilingTokens: number | undefined;
+    const configuredCeiling = () => sessionCeilingTokens ?? config.ceilingTokens;
     const cycle = new CompactionCycle();
     let generation = 0;
     let compacting = false;
@@ -22,7 +27,9 @@ export default function autoCompact(pi: ExtensionAPI): void {
     }
 
     function publishStatus(): void {
-        if (activeSessionId) pi.events.emit(AUTOCOMPACT_STATUS_EVENT, { sessionId: activeSessionId, ...config });
+        if (activeSessionId) pi.events.emit(AUTOCOMPACT_STATUS_EVENT, {
+            sessionId: activeSessionId, ...config, ceilingTokens: configuredCeiling(),
+        });
     }
 
     pi.events.on(AUTOCOMPACT_STATUS_REQUEST, (sessionId) => {
@@ -37,12 +44,31 @@ export default function autoCompact(pi: ExtensionAPI): void {
     }
 
     function ceiling(ctx: ExtensionContext): number {
-        return effectiveCeiling(config.ceilingTokens, ctx.getContextUsage()?.contextWindow ?? ctx.model?.contextWindow);
+        return effectiveCeiling(configuredCeiling(), ctx.getContextUsage()?.contextWindow ?? ctx.model?.contextWindow);
+    }
+
+    function readSessionCeiling(ctx: ExtensionContext): number | undefined {
+        // This setting is session-wide, not branch-sensitive. Ignore inherited
+        // entries in forks/clones by checking the session id recorded with it.
+        const sessionId = ctx.sessionManager.getSessionId();
+        const entries = ctx.sessionManager.getEntries();
+        for (let i = entries.length - 1; i >= 0; i--) {
+            const entry = entries[i]!;
+            if (entry.type !== "custom" || entry.customType !== SESSION_CEILING_ENTRY) continue;
+            const data = entry.data as { sessionId?: unknown; ceilingTokens?: unknown } | undefined;
+            if (data?.sessionId !== sessionId) continue;
+            if (data.ceilingTokens === null) return undefined;
+            if (typeof data.ceilingTokens === "number" && Number.isSafeInteger(data.ceilingTokens) && data.ceilingTokens > 0) {
+                return data.ceilingTokens;
+            }
+        }
+        return undefined;
     }
 
     pi.on("session_start", async (_event, ctx) => {
         reset();
         activeSessionId = ctx.sessionManager.getSessionId();
+        sessionCeilingTokens = readSessionCeiling(ctx);
         try {
             config = await loadConfig();
         } catch (error) {
@@ -53,6 +79,7 @@ export default function autoCompact(pi: ExtensionAPI): void {
     });
     pi.on("session_shutdown", () => {
         activeSessionId = undefined;
+        sessionCeilingTokens = undefined;
         reset();
     });
     pi.on("session_tree", reset);
@@ -170,13 +197,18 @@ export default function autoCompact(pi: ExtensionAPI): void {
     });
 
     pi.registerCommand("autocompact", {
-        description: "Show current usage and limits, enable/disable automatic compaction, or set its ceiling: [status|on|off|ceiling <tokens>]",
+        description: "Show current usage and limits, enable/disable automatic compaction, or set its ceiling: [status|on|off|ceiling <tokens> [--session]]",
         getArgumentCompletions: (prefix) => {
+            const sessionFlag = prefix.trimStart().match(/^(ceiling\s+\d+)\s+(--[a-z-]*)?$/);
+            if (sessionFlag && "--session".startsWith(sessionFlag[2] ?? "")) {
+                const value = `${sessionFlag[1]} --session`;
+                return [{ value, label: value, description: "Set the ceiling for this session only (saved with the session)" }];
+            }
             const options = [
                 { value: "status", label: "status", description: "Show current usage and compaction limits" },
                 { value: "on", label: "on", description: "Enable automatic compaction" },
                 { value: "off", label: "off", description: "Disable this strategy; leave native Pi compaction unchanged" },
-                { value: "ceiling", label: "ceiling", description: "Set the token ceiling: ceiling <tokens>" },
+                { value: "ceiling", label: "ceiling", description: "Set the token ceiling: ceiling <tokens> [--session]" },
             ];
             const matches = options.filter(option => option.value.startsWith(prefix.trimStart()));
             return matches.length ? matches : null;
@@ -184,20 +216,51 @@ export default function autoCompact(pi: ExtensionAPI): void {
         handler: async (args, ctx) => {
             const parts = args.trim().split(/\s+/).filter(Boolean);
             let patch: Partial<AutoCompactConfig> | undefined;
+            let sessionOnly = false;
+            const sessionId = ctx.sessionManager.getSessionId();
             if (parts.length === 1 && (parts[0] === "on" || parts[0] === "off")) {
                 patch = { enabled: parts[0] === "on" };
-            } else if (parts.length === 2 && parts[0] === "ceiling" && /^\d+$/.test(parts[1]!)) {
+            } else if ((parts.length === 2 || parts.length === 3 && parts[2] === "--session") &&
+                parts[0] === "ceiling" && /^\d+$/.test(parts[1]!)) {
                 patch = { ceilingTokens: Number(parts[1]) };
+                sessionOnly = parts.length === 3;
             } else if (parts.length > 0 && !(parts.length === 1 && parts[0] === "status")) {
-                notify(ctx, "Usage: /autocompact [status|on|off|ceiling <tokens>]", "warning");
+                notify(ctx, commandUsage, "warning");
                 return;
             }
             try {
-                config = patch ? await saveConfig(patch) : await loadConfig();
+                // Validate session values with the same rules as saved configuration.
+                if (sessionOnly) parseConfig({ ...config, ...patch });
+                const loaded = patch && !sessionOnly ? await saveConfig(patch) : await loadConfig();
+                if (sessionId !== activeSessionId || sessionId !== ctx.sessionManager.getSessionId()) return;
+                if (patch?.ceilingTokens !== undefined && (sessionOnly || sessionCeilingTokens !== undefined)) {
+                    try {
+                        pi.appendEntry(SESSION_CEILING_ENTRY, {
+                            sessionId, ceilingTokens: sessionOnly ? patch.ceilingTokens : null,
+                        });
+                    } catch (error) {
+                        // Pi can update session memory before its disk write fails.
+                        // Reconcile now so /reload cannot silently change the ceiling.
+                        sessionCeilingTokens = readSessionCeiling(ctx);
+                        config = loaded;
+                        cycle.reset();
+                        publishStatus();
+                        notify(ctx, `Autocompact session save failed: ${String(error)}. Settings were reloaded from session memory; ` +
+                            "the session change may not survive restart. Run /autocompact status to check the active ceiling.", "error");
+                        return;
+                    }
+                    sessionCeilingTokens = sessionOnly ? patch.ceilingTokens : undefined;
+                }
+                config = loaded;
                 if (patch) cycle.reset();
                 publishStatus();
                 const limit = ceiling(ctx);
-                const tokens = ctx.getContextUsage()?.tokens;
+                const usage = ctx.getContextUsage();
+                const tokens = usage?.tokens;
+                const modelWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
+                const modelWindowText = modelWindow != null && Number.isFinite(modelWindow) && modelWindow > 0
+                    ? `${modelWindow.toLocaleString()} tokens`
+                    : "unknown";
                 const current = tokens == null || !Number.isFinite(tokens) || tokens < 0
                     ? "unknown (waiting for reliable context usage)"
                     : `${tokens.toLocaleString()} tokens (${(tokens / limit * 100).toFixed(1)}% of effective ceiling)`;
@@ -206,7 +269,9 @@ export default function autoCompact(pi: ExtensionAPI): void {
                     `${AUTOCOMPACT_SYMBOL} Autocompact · ${config.enabled ? "enabled" : "disabled"}`,
                     "",
                     row("Current", current),
-                    row("Ceiling", `${config.ceilingTokens.toLocaleString()} tokens`),
+                    row("Model window", modelWindowText),
+                    row("Ceiling", `${configuredCeiling().toLocaleString()} tokens${sessionCeilingTokens !== undefined ? " (session override)" : ""}`),
+                    ...(sessionCeilingTokens !== undefined ? [row("Saved ceiling", `${config.ceilingTokens.toLocaleString()} tokens`)] : []),
                     row("Effective", `${limit.toLocaleString()} tokens`),
                     "",
                     row("Warning 80%", `${Math.ceil(limit * 0.8).toLocaleString()} tokens`),

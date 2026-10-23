@@ -5,8 +5,8 @@ import autoCompact from "../extensions/productivity/autocompact/index.ts";
 import { loadConfig, saveConfig } from "../extensions/productivity/autocompact/config.ts";
 import { estimateProjectedTokens, summarize } from "../extensions/productivity/autocompact/summary.ts";
 
-vi.mock("../extensions/productivity/autocompact/config.ts", () => ({
-    defaults: { enabled: false, ceilingTokens: 250_000 },
+vi.mock("../extensions/productivity/autocompact/config.ts", async importOriginal => ({
+    ...await importOriginal<typeof import("../extensions/productivity/autocompact/config.ts")>(),
     configPath: () => "/test/autocompact.json",
     loadConfig: vi.fn(), saveConfig: vi.fn(),
 }));
@@ -14,23 +14,25 @@ vi.mock("../extensions/productivity/autocompact/summary.ts", () => ({ summarize:
 
 const draft = { type: "compaction" as const, summary: "Summary", firstKeptEntryId: "kept" };
 
-async function harness(enabled = true) {
+async function harness(enabled = true, entries: any[] = []) {
     vi.mocked(loadConfig).mockResolvedValue({ enabled, ceilingTokens: 250_000 });
     vi.mocked(summarize).mockResolvedValue(draft);
     const handlers = new Map<string, (...args: any[]) => any>();
     let tool: any;
     let command: any;
+    let sessionId = "test-session";
     const api = {
         events: createEventBus(),
         on: (name: string, handler: (...args: any[]) => any) => handlers.set(name, handler),
         registerTool: (value: any) => { tool = value; },
         registerCommand: (_name: string, value: any) => { command = value; },
         sendMessage: vi.fn(),
+        appendEntry: vi.fn((customType: string, data: unknown) => entries.push({ type: "custom", customType, data })),
     };
     let tokens: number | null = 0;
     const ctx = {
         hasUI: true,
-        sessionManager: { getSessionId: () => "test-session" },
+        sessionManager: { getSessionId: () => sessionId, getEntries: () => entries },
         ui: { notify: vi.fn() },
         getContextUsage: () => ({ tokens, contextWindow: 1_000_000 }),
         compact: vi.fn(), abort: vi.fn(),
@@ -43,7 +45,11 @@ async function harness(enabled = true) {
         entries: [], outcome: "completed", message: { role: "assistant", stopReason: "toolUse", content: [] },
         context: { contextEntries: [], pendingMessages: ["queued user work"] }, ...extra,
     });
-    return { ctx, api, emit, tool, command, turn, usage: (value: number | null) => { tokens = value; } };
+    return {
+        ctx, api, emit, tool, command, turn, entries,
+        usage: (value: number | null) => { tokens = value; },
+        session: (id: string) => { sessionId = id; },
+    };
 }
 
 beforeEach(() => vi.resetAllMocks());
@@ -290,6 +296,164 @@ describe("autocompact extension", () => {
         expect(saveConfig).toHaveBeenCalledTimes(2);
     });
 
+    it("saves a session-only ceiling without changing global config and publishes it to the footer", async () => {
+        const h = await harness();
+        const received = vi.fn();
+        h.api.events.on(AUTOCOMPACT_STATUS_EVENT, received);
+        await h.command.handler("ceiling 150000 --session", h.ctx);
+        expect(saveConfig).not.toHaveBeenCalled();
+        expect(h.api.appendEntry).toHaveBeenCalledWith("autocompact-session-ceiling", {
+            sessionId: "test-session", ceilingTokens: 150_000,
+        });
+        expect(received).toHaveBeenLastCalledWith({ sessionId: "test-session", enabled: true, ceilingTokens: 150_000 });
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining(
+            "Ceiling       150,000 tokens (session override)\n  Saved ceiling 250,000 tokens\n  Effective     150,000 tokens",
+        ), "info");
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Warning 80%   120,000 tokens\n  Warning 90%   135,000 tokens"), "info");
+        h.usage(120_000);
+        expect((await h.turn()).entries[0].content).toContain("80%");
+        h.usage(150_000);
+        expect(await h.turn()).toEqual({ entries: [draft] });
+        expect(summarize).toHaveBeenCalledWith([], h.ctx, 150_000, undefined, undefined);
+    });
+
+    it("retains a session ceiling across status/config reloads, on/off, tree navigation, model changes, and native compaction", async () => {
+        const h = await harness();
+        await h.command.handler("ceiling 150000 --session", h.ctx);
+        vi.mocked(loadConfig).mockResolvedValue({ enabled: true, ceilingTokens: 300_000 });
+        await h.command.handler("status", h.ctx);
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Saved ceiling 300,000 tokens"), "info");
+        for (const enabled of [false, true]) {
+            vi.mocked(saveConfig).mockResolvedValueOnce({ enabled, ceilingTokens: 300_000 });
+            await h.command.handler(enabled ? "on" : "off", h.ctx);
+            expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("150,000 tokens (session override)"), "info");
+        }
+        for (const event of ["session_tree", "model_select", "session_compact"]) await h.emit(event);
+        await h.command.handler("status", h.ctx);
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("150,000 tokens (session override)"), "info");
+        expect(h.api.appendEntry).toHaveBeenCalledOnce();
+    });
+
+    it("restores a session ceiling after reload/resume but not in a different or forked session", async () => {
+        const h = await harness();
+        await h.command.handler("ceiling 150000 --session", h.ctx);
+        await h.emit("session_shutdown");
+        const resumed = await harness(true, h.entries);
+        await resumed.command.handler("status", resumed.ctx);
+        expect(resumed.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("150,000 tokens (session override)"), "info");
+        resumed.session("forked-session");
+        await resumed.emit("session_start");
+        await resumed.command.handler("status", resumed.ctx);
+        expect(resumed.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Ceiling       250,000 tokens\n  Effective"), "info");
+        resumed.session("test-session");
+        await resumed.emit("session_start");
+        await resumed.command.handler("status", resumed.ctx);
+        expect(resumed.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("150,000 tokens (session override)"), "info");
+        expect(saveConfig).not.toHaveBeenCalled();
+    });
+
+    it("clears the persisted session override when saving an ordinary ceiling", async () => {
+        const h = await harness();
+        await h.command.handler("ceiling 150000 --session", h.ctx);
+        vi.mocked(saveConfig).mockResolvedValueOnce({ enabled: true, ceilingTokens: 240_000 });
+        await h.command.handler("ceiling 240000", h.ctx);
+        expect(saveConfig).toHaveBeenCalledWith({ ceilingTokens: 240_000 });
+        expect(h.api.appendEntry).toHaveBeenLastCalledWith("autocompact-session-ceiling", {
+            sessionId: "test-session", ceilingTokens: null,
+        });
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Ceiling       240,000 tokens\n  Effective     240,000 tokens"), "info");
+        await h.emit("session_start");
+        vi.mocked(loadConfig).mockResolvedValue({ enabled: true, ceilingTokens: 240_000 });
+        await h.command.handler("status", h.ctx);
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Ceiling       240,000 tokens\n  Effective     240,000 tokens"), "info");
+    });
+
+    it("does not implicitly enable automatic compaction and still clamps a session ceiling to the model window", async () => {
+        const h = await harness(false);
+        Object.assign(h.ctx, { getContextUsage: () => ({ tokens: 120_000, contextWindow: 128_000 }) });
+        await h.command.handler("ceiling 150000 --session", h.ctx);
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("≡ Autocompact · disabled"), "info");
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Effective     111,616 tokens"), "info");
+        expect(await h.turn()).toBeUndefined();
+        await h.tool.execute("manual", {});
+        await h.turn();
+        expect(summarize).toHaveBeenCalledWith([], h.ctx, 111_616, "", undefined);
+        expect(saveConfig).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        "ceiling 0 --session", "ceiling -1 --session", "ceiling 1.5 --session",
+        "ceiling 9007199254740992 --session", `ceiling ${"9".repeat(400)} --session`,
+        "ceiling --session", "ceiling 150000 --other", "ceiling 150000 --session extra",
+        "ceiling 150000 --session --session", "on --session", "off --session", "status --session",
+    ])("rejects invalid session arguments without changing the existing override: %s", async args => {
+        const h = await harness();
+        await h.command.handler("ceiling 150000 --session", h.ctx);
+        await h.command.handler(args, h.ctx);
+        expect(vi.mocked(h.ctx.ui.notify).mock.calls.at(-1)?.[1]).toMatch(/warning|error/);
+        expect(h.api.appendEntry).toHaveBeenCalledOnce();
+        expect(saveConfig).not.toHaveBeenCalled();
+        await h.command.handler("status", h.ctx);
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("150,000 tokens (session override)"), "info");
+    });
+
+    it("ignores malformed or unrelated persisted overrides", async () => {
+        const h = await harness(true, [
+            { type: "custom", customType: "autocompact-session-ceiling", data: { sessionId: "test-session", ceilingTokens: 150_000 } },
+            { type: "custom", customType: "autocompact-session-ceiling", data: null },
+            { type: "custom", customType: "autocompact-session-ceiling", data: { sessionId: "test-session", ceilingTokens: -1 } },
+            { type: "custom", customType: "autocompact-session-ceiling", data: { sessionId: "other-session", ceilingTokens: 100_000 } },
+        ]);
+        await h.command.handler("status", h.ctx);
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("150,000 tokens (session override)"), "info");
+    });
+
+    it("preserves the active override if session persistence or a global save fails", async () => {
+        const h = await harness();
+        await h.command.handler("ceiling 150000 --session", h.ctx);
+        h.api.appendEntry.mockImplementationOnce(() => { throw new Error("session write failed"); });
+        await h.command.handler("ceiling 100000 --session", h.ctx);
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("session write failed"), "error");
+        vi.mocked(saveConfig).mockRejectedValueOnce(new Error("global write failed"));
+        await h.command.handler("ceiling 300000", h.ctx);
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("global write failed"), "error");
+        await h.command.handler("status", h.ctx);
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("150,000 tokens (session override)"), "info");
+    });
+
+    it.each([true, false])("reconciles session memory when an append mutates history before failing (sessionOnly=%s)", async sessionOnly => {
+        const h = await harness();
+        await h.command.handler("ceiling 150000 --session", h.ctx);
+        h.api.appendEntry.mockImplementationOnce((customType: string, data: unknown) => {
+            h.entries.push({ type: "custom", customType, data });
+            throw new Error("disk write failed");
+        });
+        vi.mocked(saveConfig).mockResolvedValueOnce({ enabled: true, ceilingTokens: 250_000 });
+        await h.command.handler(sessionOnly ? "ceiling 100000 --session" : "ceiling 250000", h.ctx);
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("may not survive restart"), "error");
+        for (const reload of [false, true]) {
+            if (reload) await h.emit("session_start");
+            await h.command.handler("status", h.ctx);
+            expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining(sessionOnly
+                ? "Ceiling       100,000 tokens (session override)"
+                : "Ceiling       250,000 tokens\n  Effective"), "info");
+        }
+    });
+
+    it("does not apply an override to a replacement session while configuration is loading", async () => {
+        const h = await harness();
+        let resolve!: (value: { enabled: boolean; ceilingTokens: number }) => void;
+        vi.mocked(loadConfig).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+        const pending = h.command.handler("ceiling 150000 --session", h.ctx);
+        h.session("replacement");
+        await h.emit("session_start");
+        resolve({ enabled: true, ceilingTokens: 250_000 });
+        await pending;
+        expect(h.api.appendEntry).not.toHaveBeenCalled();
+        await h.command.handler("status", h.ctx);
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Ceiling       250,000 tokens\n  Effective"), "info");
+    });
+
     it("completes subcommands with descriptions and filters argument prefixes", async () => {
         const h = await harness();
         const complete = h.command.getArgumentCompletions;
@@ -299,7 +463,10 @@ describe("autocompact extension", () => {
         expect(complete("o").map((option: { value: string }) => option.value)).toEqual(["on", "off"]);
         expect(complete(" st")[0].value).toBe("status");
         expect(complete("ce")[0].value).toBe("ceiling");
-        for (const prefix of ["unknown", "on ", "status extra", "ceiling ", "ceiling 250000"]) {
+        expect(complete("ceiling 150000 ")[0].value).toBe("ceiling 150000 --session");
+        expect(complete("ceiling 150000 --s")[0].value).toBe("ceiling 150000 --session");
+        expect(complete("ceiling 150000 --session")[0].description).toContain("session only");
+        for (const prefix of ["unknown", "on ", "status extra", "ceiling ", "ceiling 250000", "ceiling 150000 --other"]) {
             expect(complete(prefix)).toBeNull();
         }
         expect(saveConfig).not.toHaveBeenCalled();
@@ -313,6 +480,7 @@ describe("autocompact extension", () => {
             "≡ Autocompact · enabled",
             "",
             "  Current       210,000 tokens (84.0% of effective ceiling)",
+            "  Model window  1,000,000 tokens",
             "  Ceiling       250,000 tokens",
             "  Effective     250,000 tokens",
             "",
@@ -326,14 +494,33 @@ describe("autocompact extension", () => {
         h.usage(null);
         await h.command.handler("status", h.ctx);
         expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Current       unknown"), "info");
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Model window  1,000,000 tokens"), "info");
+    });
+
+    it("reports the model window for bare status even before context usage is available", async () => {
+        const h = await harness();
+        Object.assign(h.ctx, { getContextUsage: () => undefined, model: { contextWindow: 500_000 } });
+        await h.command.handler("", h.ctx);
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Model window  500,000 tokens"), "info");
+        expect(saveConfig).not.toHaveBeenCalled();
+    });
+
+    it.each([undefined, 0, -1, NaN, Infinity])("reports an unknown model window when unavailable or invalid (%s)", async (contextWindow) => {
+        const h = await harness();
+        Object.assign(h.ctx, { getContextUsage: () => ({ tokens: null, contextWindow }) });
+        await h.command.handler("status", h.ctx);
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Model window  unknown"), "info");
     });
 
     it("clearly separates configured and effective ceilings on smaller models", async () => {
         const h = await harness(false);
-        Object.assign(h.ctx, { getContextUsage: () => ({ tokens: 100_000, contextWindow: 128_000, percent: 78.125 }) });
+        Object.assign(h.ctx, {
+            getContextUsage: () => ({ tokens: 100_000, contextWindow: 128_000, percent: 78.125 }),
+            model: { contextWindow: 1_000_000 },
+        });
         await h.command.handler("status", h.ctx);
         expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("≡ Autocompact · disabled"), "info");
-        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Ceiling       250,000 tokens\n  Effective     111,616 tokens"), "info");
+        expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Model window  128,000 tokens\n  Ceiling       250,000 tokens\n  Effective     111,616 tokens"), "info");
         expect(h.ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("89.6% of effective ceiling"), "info");
     });
 
