@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
 import coordination from "../../extensions/coordination/index.ts";
+import { renderTeamSendCall, renderTeamSendResult } from "../../extensions/coordination/tool-renderer.ts";
 import { startBroker } from "../../src/coordination/broker.ts";
 import { TeamClient, controlCall } from "../../src/coordination/client.ts";
 import { teamPaths } from "../../src/coordination/paths.ts";
@@ -86,6 +87,10 @@ function structuredResult(value: unknown): Record<string, unknown> {
 describe("Pi extension lifecycle and manual-only boundaries", () => {
     it("factory/startup do not enroll, open sockets, or trigger model turns", async () => {
         const s = await setup();
+        expect(s.app.tools.get("team_send")?.renderCall).toBe(renderTeamSendCall);
+        expect(s.app.tools.get("team_send")?.renderResult).toBe(renderTeamSendResult);
+        expect(s.app.tools.get("team_status")?.renderResult).toBeUndefined();
+        expect(s.app.tools.get("team_read")?.renderResult).toBeUndefined();
         expect(s.app.sendMessage).not.toHaveBeenCalled();
         expect(s.broker.store.db.prepare("SELECT count(*) n FROM participants").get()?.n).toBe(0);
         await expect(s.app.execute("team_status", {})).rejects.toThrow(/Not enrolled/);
