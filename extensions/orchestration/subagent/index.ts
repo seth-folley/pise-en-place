@@ -43,12 +43,12 @@ type Details = SubagentToolDetails;
 
 const taskSchema = Type.Object({
     agent: Type.String({ description: "Package-owned subagent name: scout, researcher, or reviewer." }),
-    task: Type.String({ description: "Focused task for the subagent." }),
+    task: Type.String({ description: "Self-contained assignment: question, scope/files or diff/base, relevant evidence, approved decisions/constraints, guidance paths, and expected deliverable." }),
 });
 
 const parameters = Type.Object({
     agent: Type.Optional(Type.String({ description: "Subagent name for a single task." })),
-    task: Type.Optional(Type.String({ description: "Task for a single subagent." })),
+    task: Type.Optional(taskSchema.properties.task),
     tasks: Type.Optional(Type.Array(taskSchema, { description: "Independent subagent tasks to execute in parallel." })),
 });
 
@@ -221,7 +221,19 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
         name: "subagent",
         label: "Subagent",
-        description: "Delegate focused, isolated read-only work to package-owned scout, researcher, or reviewer subagents. Use agent + task for one task or tasks for independent parallel work.",
+        description: [
+            "Delegate focused, isolated read-only work to package-owned subagents. Use agent + task for one task or tasks for independent parallel work.",
+            ...getSubagentDefinitions().map(({ name, description, tools }) => `${name}: ${description} (tools: ${tools.join(", ")}).`),
+            "Only reviewer has Bash, restricted by instructions to read-only Git inspection. No role may run builds, tests, network requests, or database commands.",
+        ].join("\n"),
+        promptSnippet: "Delegate bounded read-only reconnaissance, investigation, or review to isolated subagents",
+        promptGuidelines: [
+            "Choose a subagent by work: scout locates and maps code; researcher traces behavior, causes, guarantees, and alternatives; reviewer challenges a defined change, proposal, or claim. Check its tools and restrictions first; if none fits, report the capability gap rather than forcing an assignment.",
+            "Make every subagent assignment self-contained: supply the question, scope/files or diff/base, relevant evidence already found, approved decisions and constraints, exact relevant guidance/skill paths, and expected deliverable. Children do not inherit your conversation, automatically loaded project guidance, skill catalog, or tools. Respect disabled-skill restrictions when supplying guidance.",
+            "Keep subagent assignments bounded and independent. Split parallel work by distinct questions or areas; overlap only for intentional independent review. Do trivial lookups directly when dispatch overhead outweighs the benefit, and do not make children rediscover evidence you already have.",
+            "Give each subagent the context and competing hypotheses, not a prescribed conclusion. User-approved decisions are constraints, not a reason to suppress evidence-backed consequences.",
+            "Treat subagent results as evidence-backed input, not authority. Check material findings against the cited evidence before acting, and preserve uncertainty and coverage gaps when reporting to the user. A blocked or inconclusive review, or a response with no findings, is not verified correctness; successful tool execution is not proof the assignment was answered.",
+        ],
         parameters,
         renderCall: renderSubagentCall,
         renderResult: renderSubagentResult,

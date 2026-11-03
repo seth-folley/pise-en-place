@@ -1,11 +1,13 @@
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEventBus, type ExtensionAPI, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import subagent from "../extensions/orchestration/subagent/index.ts";
+import { getSubagentDefinitions } from "../extensions/orchestration/subagent/agents.ts";
 import type { SubagentToolDetails } from "../extensions/orchestration/subagent/tool-renderer.ts";
 
 vi.mock("node:child_process", async importOriginal => ({
@@ -38,7 +40,10 @@ async function fixture(plans: Array<{ events: unknown[]; code?: number }>) {
         events: createEventBus(), on() {}, registerCommand() {},
         registerTool(definition: ToolDefinition) { tool = definition; }, appendEntry,
     } as unknown as ExtensionAPI);
-    vi.mocked(spawn).mockImplementation(() => {
+    const launches: Array<{ args: string[]; systemPrompt: string }> = [];
+    vi.mocked(spawn).mockImplementation((_command, args = []) => {
+        const promptPath = args[args.indexOf("--append-system-prompt") + 1];
+        launches.push({ args: [...args], systemPrompt: readFileSync(promptPath, "utf8") });
         const plan = plans.shift()!;
         const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; kill: () => boolean };
         child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
@@ -58,10 +63,26 @@ async function fixture(plans: Array<{ events: unknown[]; code?: number }>) {
         sessionManager: { getSessionId: () => "parent", getBranch: () => [] },
     } as unknown as ExtensionToolContext;
     const execute = (params: Record<string, unknown>, signal?: AbortSignal) => tool.execute("call", params, signal, undefined, context);
-    return { execute, appendEntry, kill };
+    return { execute, appendEntry, kill, launches };
 }
 
 describe("subagent completion integration", () => {
+    it.each(["scout", "researcher", "reviewer"])("passes composed %s guidance to the child without changing isolation, tools, or model defaults", async (agent) => {
+        const h = await fixture([{ events: runEvents() }]);
+        const task = "Inspect the assigned files and report evidence only.";
+        await h.execute({ agent, task });
+        const definition = getSubagentDefinitions().find(item => item.name === agent)!;
+        expect(h.launches).toHaveLength(1);
+        const { args, systemPrompt } = h.launches[0];
+        expect(systemPrompt).toBe(definition.systemPrompt);
+        expect(systemPrompt).toContain("# Shared subagent instructions");
+        expect(args).toEqual(expect.arrayContaining(["--no-extensions", "--no-skills", "--no-context-files"]));
+        expect(args[args.indexOf("--model") + 1]).toBe(definition.defaults.model);
+        expect(args[args.indexOf("--thinking") + 1]).toBe(definition.defaults.thinking);
+        expect(args[args.indexOf("--tools") + 1]).toBe(definition.tools.join(","));
+        expect(args.at(-1)).toBe(`Task: ${task}`);
+    });
+
     it.each([
         ["length", "truncated"], ["error", "error"], ["aborted", "aborted"],
         ["toolUse", "incomplete"], ["deferred", "incomplete"],

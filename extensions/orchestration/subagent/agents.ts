@@ -20,7 +20,8 @@ type Frontmatter = {
     thinking?: unknown;
 };
 
-const definitionDirectory = path.join(path.dirname(fileURLToPath(import.meta.url)), "agents");
+const subagentDirectory = path.dirname(fileURLToPath(import.meta.url));
+const definitionDirectory = path.join(subagentDirectory, "agents");
 const allowedThinkingLevels = new Set<ThinkingLevel>(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
 function parseTools(value: unknown): string[] {
@@ -28,7 +29,7 @@ function parseTools(value: unknown): string[] {
     return raw.filter((tool): tool is string => typeof tool === "string").map((tool) => tool.trim()).filter(Boolean);
 }
 
-function parseDefinition(fileName: string): SubagentDefinition | undefined {
+function parseDefinition(fileName: string, sharedGuidance: string): SubagentDefinition | undefined {
     const filePath = path.join(definitionDirectory, fileName);
     const { frontmatter, body } = parseFrontmatter<Frontmatter>(readFileSync(filePath, "utf8"));
     if (typeof frontmatter.name !== "string" || typeof frontmatter.description !== "string") return undefined;
@@ -40,20 +41,22 @@ function parseDefinition(fileName: string): SubagentDefinition | undefined {
         name: frontmatter.name,
         description: frontmatter.description,
         tools,
-        systemPrompt: body.trim(),
+        systemPrompt: `${sharedGuidance}\n\n${body.trim()}`,
         defaults: { model: frontmatter.model.trim(), thinking: frontmatter.thinking as ThinkingLevel },
     };
 }
 
-/** Loads package-owned definitions only; projects cannot add or replace roles. */
+/** Composes shared guidance with package-owned roles; projects cannot add or replace them. */
 export function getSubagentDefinitions(): SubagentDefinition[] {
     try {
+        const sharedGuidance = readFileSync(path.join(subagentDirectory, "guidance.md"), "utf8").trim();
+        if (!sharedGuidance) return [];
         return readdirSync(definitionDirectory)
             .filter((file) => file.endsWith(".md"))
             .sort()
             .flatMap((file) => {
                 try {
-                    const definition = parseDefinition(file);
+                    const definition = parseDefinition(file, sharedGuidance);
                     return definition ? [definition] : [];
                 } catch {
                     return [];
