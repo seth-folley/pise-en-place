@@ -16,9 +16,9 @@
  * normalized Git project ID, e.g. github.com:owner/repo.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, Skill } from "@earendil-works/pi-coding-agent";
 import { getAgentDir, isToolCallEventType } from "@earendil-works/pi-coding-agent";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
 	contextFilterChangedEvent,
@@ -38,6 +38,7 @@ import {
 } from "../../src/shared/skill-blocking-session.ts";
 import { askQuestionnaire } from "../../src/shared/interactive-questions.ts";
 import { expandHome, detectProject, type ProjectInfo } from "../../src/shared/project-detection.ts";
+import { loadPrivateProjectConfig, resolveAdditionalSkills, loadAdditionalSkills, type AdditionalSkillsState } from "../../src/shared/private-project-config.ts";
 
 const commandName = "context";
 const noContextFilesValue = "__context-filter-none-files__";
@@ -92,21 +93,10 @@ type PrivateGuidanceState = {
 function resolvePrivateGuidance(projectId: string | undefined): PrivateGuidanceState {
 	if (!projectId) return { active: false };
 
-	const configPath = path.join(getAgentDir(), "projects.json");
 	try {
-		if (!existsSync(configPath)) return { active: false };
-		const parsed = JSON.parse(readFileSync(configPath, "utf8"));
-
-		if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-			return { active: false, error: "projects.json must be a top-level object" };
-		}
-
-		const projectConfig = parsed[projectId];
-		if (projectConfig === undefined) return { active: false };
-
-		if (projectConfig === null || typeof projectConfig !== "object" || Array.isArray(projectConfig)) {
-			return { active: false, key: projectId, error: `entry for ${projectId} must be an object` };
-		}
+		const { config: projectConfig, error } = loadPrivateProjectConfig(projectId);
+		if (error) return { active: false, key: projectId, error };
+		if (!projectConfig) return { active: false };
 
 		const guidance = projectConfig.additional_guidance;
 		if (guidance === undefined) return { active: false };
@@ -279,7 +269,7 @@ function applyPrivateGuidance(systemPrompt: string, guidanceState: PrivateGuidan
 	}
 }
 
-function formatStatus(state: ActiveRuleState, cwd: string, lastLoadedPaths: string[], ignoredThisSession: string[], ignoredSkillsThisSession: string[], privateGuidanceState: PrivateGuidanceState): string {
+function formatStatus(state: ActiveRuleState, cwd: string, lastLoadedPaths: string[], ignoredThisSession: string[], ignoredSkillsThisSession: string[], privateGuidanceState: PrivateGuidanceState, additionalSkillsState?: AdditionalSkillsState): string {
 	const lines = ["Context filter", ""];
 	lines.push(`Project: ${state.project.id ?? "unknown"}`);
 	if (state.project.gitRoot) lines.push(`Git root: ${state.project.gitRoot}`);
@@ -327,6 +317,15 @@ function formatStatus(state: ActiveRuleState, cwd: string, lastLoadedPaths: stri
 	} else {
 		lines.push("Inactive: no additional_guidance configured for this project");
 	}
+
+	lines.push("", "Additional project skills (startup / last reload):");
+	if (additionalSkillsState) {
+		lines.push(...formatList(additionalSkillsState.paths, "- (none configured)"));
+		lines.push(...additionalSkillsState.errors.map(error => `Error: ${error}`));
+	} else {
+		lines.push("Not evaluated yet");
+	}
+	lines.push("Assignment changes require /reload.");
 
 	return lines.join("\n");
 }
@@ -395,6 +394,17 @@ export default function contextExtension(pi: ExtensionAPI) {
 	let privateGuidanceState: PrivateGuidanceState = { active: false };
 	const privateGuidanceNotifiedPaths = new Set<string>();
 	const notifiedGuidanceErrors = new Set<string>();
+	let additionalSkillsState: AdditionalSkillsState | undefined;
+	let assignedSkills: Skill[] = [];
+
+	pi.on("resources_discover", (event, ctx) => {
+		const configured = resolveAdditionalSkills(detectProject(event.cwd).id);
+		const { skills, errors } = loadAdditionalSkills(configured);
+		assignedSkills = skills;
+		additionalSkillsState = { paths: configured.paths, errors };
+		if (errors.length && ctx.hasUI) ctx.ui.notify(["Additional project skills:", ...errors].join("\n"), "error");
+		return { skillPaths: configured.paths };
+	});
 
 	function refreshState(cwd: string): ActiveRuleState {
 		state = resolveState(cwd);
@@ -422,6 +432,8 @@ export default function contextExtension(pi: ExtensionAPI) {
 		privateGuidanceState = { active: false };
 		privateGuidanceNotifiedPaths.clear();
 		notifiedGuidanceErrors.clear();
+		additionalSkillsState = undefined;
+		assignedSkills = [];
 	});
 
 	pi.on("input", async (event, ctx) => {
@@ -436,7 +448,7 @@ export default function contextExtension(pi: ExtensionAPI) {
 
 	pi.on("tool_call", async (event, ctx) => {
 		if (isSkillBlockingDisabled(ctx.sessionManager)) return;
-		const directories = getDisabledSkillDirectories(ctx.cwd);
+		const directories = getDisabledSkillDirectories(ctx.cwd, undefined, assignedSkills);
 		if (!directories.length) return;
 
 		if (isToolCallEventType("bash", event)) {
@@ -654,7 +666,7 @@ export default function contextExtension(pi: ExtensionAPI) {
 			privateGuidanceState = resolvePrivateGuidance(currentState.project.id);
 			const promptPaths = extractContextPaths(ctx.getSystemPrompt());
 			const visibleLoadedPaths = lastLoadedPaths.length ? lastLoadedPaths : promptPaths;
-			ctx.ui.notify(formatStatus(currentState, ctx.cwd, visibleLoadedPaths, ignoredThisSession, ignoredSkillsThisSession, privateGuidanceState), "info");
+			ctx.ui.notify(formatStatus(currentState, ctx.cwd, visibleLoadedPaths, ignoredThisSession, ignoredSkillsThisSession, privateGuidanceState, additionalSkillsState), "info");
 		},
 	});
 }

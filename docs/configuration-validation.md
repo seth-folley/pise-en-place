@@ -52,7 +52,7 @@ All package schemas live in [`docs/schemas/`](schemas/), which is shipped throug
 | Schema | Configuration | Coverage |
 | --- | --- | --- |
 | `settings.schema.json` | Global or project `settings.json` | Pi's published settings plus `contextFileFilter` and `subagents`; unrelated extension keys remain allowed |
-| `projects.schema.json` | `<agent-dir>/projects.json` | Project-ID map and optional nonblank `additional_guidance` paths |
+| `projects.schema.json` | `<agent-dir>/projects.json` | Project-ID map, optional nonblank `additional_guidance` paths, and `additional_skills` path arrays |
 | `safety.schema.json` | `~/.pi/safety.json` | Version 1 and read-only path strings; **not a home-containment or permission check** |
 | `autocompact.schema.json` | `<agent-dir>/autocompact.json` | Optional boolean `enabled`, positive safe-integer `ceilingTokens` |
 | `usage.schema.json` | Project `.pi/usage.json` | Version 1, optional project attribution and nonblank tags |

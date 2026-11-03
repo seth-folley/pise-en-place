@@ -1,12 +1,14 @@
-import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import { parseFrontmatter, type Skill } from "@earendil-works/pi-coding-agent";
 import { existsSync, readdirSync, realpathSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { getDisabledProjectSkills } from "./context-filter-config.ts";
 import { detectProject } from "./project-detection.ts";
+import { loadAdditionalSkills, resolveAdditionalSkills } from "./private-project-config.ts";
 
 export type DisabledSkillDirectory = {
 	name: string;
 	path: string;
+	fileOnly?: boolean;
 };
 
 type SkillFrontmatter = {
@@ -60,8 +62,8 @@ function discoverSkillDirectories(root: string, disabledNames: Set<string>): Dis
 	return directories;
 }
 
-/** Finds canonical directories for disabled project-local skills. */
-export function getDisabledSkillDirectories(cwd: string, agentDir?: string): DisabledSkillDirectory[] {
+/** Finds canonical directories for disabled project-local and privately assigned skills. */
+export function getDisabledSkillDirectories(cwd: string, agentDir?: string, assignedSkills?: readonly Skill[]): DisabledSkillDirectory[] {
 	const disabled = getDisabledProjectSkills(cwd, agentDir);
 	if (!disabled.enabled || disabled.skills.length === 0) return [];
 	const project = detectProject(cwd);
@@ -70,13 +72,19 @@ export function getDisabledSkillDirectories(cwd: string, agentDir?: string): Dis
 	const names = new Set(disabled.skills);
 	const roots = [path.join(project.gitRoot, ".pi", "skills"), path.join(project.gitRoot, ".agents", "skills")];
 	const directories = roots.flatMap((root) => discoverSkillDirectories(root, names));
+	const assigned = assignedSkills ?? loadAdditionalSkills(resolveAdditionalSkills(project.id, agentDir), agentDir).skills;
+	directories.push(...assigned.filter(skill => names.has(skill.name)).map(skill => {
+		// Standalone Markdown skills may share a directory with enabled skills or unrelated files.
+		const fileOnly = path.basename(skill.filePath) !== "SKILL.md";
+		return { name: skill.name, path: canonicalPath(fileOnly ? skill.filePath : skill.baseDir), fileOnly };
+	}));
 	return Array.from(new Map(directories.map((directory) => [directory.path, directory])).values());
 }
 
 /** Returns the disabled skill containing a path, resolving symlinks when possible. */
 export function disabledSkillForPath(candidate: string, cwd: string, directories = getDisabledSkillDirectories(cwd)): DisabledSkillDirectory | undefined {
 	const resolved = canonicalPath(path.resolve(cwd, candidate));
-	return directories.find((directory) => isInside(resolved, directory.path));
+	return directories.find((directory) => directory.fileOnly ? resolved === directory.path : isInside(resolved, directory.path));
 }
 
 /** Detects literal disabled-skill directory references in a shell command. */

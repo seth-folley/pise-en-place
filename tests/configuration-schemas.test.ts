@@ -103,10 +103,15 @@ it.each([
 
 it.each([
 	["projects", { x: { additional_guidance: "  " } }], ["projects", { x: null }], ["projects", { x: { additional_guidence: "path" } }],
+	["projects", { x: { additional_skills: "path" } }], ["projects", { x: { additional_skills: [1] } }], ["projects", { x: { additional_skills: ["  "] } }],
 	["safety", { version: 2, readOnlyPaths: [] }], ["safety", { version: 1, readOnlyPaths: [1] }], ["safety", { version: 1, readOnlyPath: [] }],
 	["autocompact", { enabled: "yes" }], ["autocompact", { ceilingTokens: 0 }], ["autocompact", { ceilingTokens: 1.5 }], ["autocompact", { ceilingTokens: Number.MAX_SAFE_INTEGER + 1 }],
 	["usage", { tags: ["a"] }], ["usage", { version: 1, tags: [" "] }], ["usage", { version: 1, project: null }], ["usage", { version: 1, project: { gitBranch: 5 } }],
 ] as const)("flags malformed %s authoring (%j)", (name, value) => { expect(validators[name].Check(value)).toBe(false); });
+
+it("accepts private project skill assignments without requiring guidance", () => {
+	expect(validators.projects.Check({ x: { additional_skills: [] }, y: { additional_skills: ["~/private-skills/one", "relative/SKILL.md"] } })).toBe(true);
+});
 
 it("keeps optional defaults/empty maps valid and does not invent JSON defaults", () => {
 	for (const [name, value] of [["settings", {}], ["projects", { $schema: schemaUrl("projects"), x: {} }], ["safety", { version: 1, readOnlyPaths: [] }], ["autocompact", {}], ["autocompact", { ceilingTokens: Number.MAX_SAFE_INTEGER }], ["usage", { version: 1, project: {}, tags: [] }]] as const) expect(validators[name].Check(value)).toBe(true);
