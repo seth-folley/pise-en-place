@@ -5,8 +5,9 @@ import { describe, expect, it, vi } from "vitest";
 import statusLine from "../extensions/ui/dracula-status-line.ts";
 import { AUTOCOMPACT_STATUS_EVENT, AUTOCOMPACT_STATUS_REQUEST } from "../src/shared/autocompact-status.ts";
 import { FAST_STATUS_EVENT, FAST_STATUS_REQUEST } from "../src/shared/fast-status.ts";
+import { SAFETY_STATUS_EVENT, SAFETY_STATUS_REQUEST } from "../src/shared/safety-status.ts";
 
-async function harness(providerFirst = false, fastFirst = false) {
+async function harness(providerFirst = false, fastFirst = false, safetyFirst = false) {
     const events = createEventBus();
     const handlers = new Map<string, (...args: any[]) => any>();
     const commands = new Map<string, any>();
@@ -19,6 +20,10 @@ async function harness(providerFirst = false, fastFirst = false) {
     const fastStatus = { sessionId: "one", provider: "openai-codex", model: "test", enabled: true };
     if (fastFirst) events.on(FAST_STATUS_REQUEST, id => {
         if (id === "one") events.emit(FAST_STATUS_EVENT, fastStatus);
+    });
+    const safetyStatus = { sessionId: "one", promptsEnabled: true };
+    if (safetyFirst) events.on(SAFETY_STATUS_REQUEST, id => {
+        if (id === "one") events.emit(SAFETY_STATUS_EVENT, safetyStatus);
     });
     const api = {
         events,
@@ -51,7 +56,7 @@ async function harness(providerFirst = false, fastFirst = false) {
     statusLine(api as unknown as ExtensionAPI);
     await handlers.get("session_start")!({}, ctx);
     return {
-        events, status, fastStatus, ctx, requestRender, unsubscribeBranch, entries,
+        events, status, fastStatus, safetyStatus, ctx, requestRender, unsubscribeBranch, entries,
         branch: (values: unknown[]) => { branch = values; },
         assistantComplete: () => handlers.get("message_end")!({ message: { role: "assistant", stopReason: "stop", usage: { cacheRead: 20 } } }, ctx),
         render: (width = 120) => footer!.render(width),
@@ -118,6 +123,49 @@ describe("Dracula footer autocompact symbol", () => {
         h.events.emit(AUTOCOMPACT_STATUS_EVENT, h.status);
         expect(h.requestRender).toHaveBeenCalledTimes(after);
         expect(h.unsubscribeBranch).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe("footer safety indicator", () => {
+    it("places the current lock before the model in both styles and bounds narrow output", async () => {
+        const h = await harness(false, false, true);
+        for (let style = 0; style < 2; style++) {
+            h.events.emit(SAFETY_STATUS_EVENT, h.safetyStatus);
+            expect(stripVTControlCharacters(h.render()[0])).toContain("🔒 test");
+            h.events.emit(SAFETY_STATUS_EVENT, { ...h.safetyStatus, promptsEnabled: false });
+            expect(stripVTControlCharacters(h.render()[0])).toContain("🔓 test");
+            expect(h.render()[0]).not.toContain("🔒");
+            for (const width of [1, 4, 6, 8, 20, 50, 80, 120]) {
+                expect(h.render(width).every(row => visibleWidth(row) <= width)).toBe(true);
+            }
+            if (style === 0) await h.cycle();
+        }
+    });
+
+    it("waits for real safety state, accepts late initialization, and filters malformed/foreign events", async () => {
+        const h = await harness();
+        expect(h.render()[0]).not.toMatch(/🔒|🔓/);
+        for (const status of [{}, { ...h.safetyStatus, promptsEnabled: "yes" }, { ...h.safetyStatus, sessionId: "other" }]) {
+            h.events.emit(SAFETY_STATUS_EVENT, status);
+        }
+        expect(h.requestRender).not.toHaveBeenCalled();
+        h.events.emit(SAFETY_STATUS_EVENT, { ...h.safetyStatus, promptsEnabled: false });
+        expect(h.requestRender).toHaveBeenCalledOnce();
+        expect(stripVTControlCharacters(h.render()[0])).toContain("🔓 test");
+    });
+
+    it("requests restored state on replacement and unsubscribes when turned off", async () => {
+        const h = await harness(false, false, true);
+        h.safetyStatus.promptsEnabled = false;
+        await h.cycle();
+        expect(stripVTControlCharacters(h.render()[0])).toContain("🔓 test");
+        const before = h.requestRender.mock.calls.length;
+        h.events.emit(SAFETY_STATUS_EVENT, h.safetyStatus);
+        expect(h.requestRender).toHaveBeenCalledTimes(before + 1);
+        await h.cycle();
+        const after = h.requestRender.mock.calls.length;
+        h.events.emit(SAFETY_STATUS_EVENT, h.safetyStatus);
+        expect(h.requestRender).toHaveBeenCalledTimes(after);
     });
 });
 

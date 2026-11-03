@@ -1,3 +1,4 @@
+import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import safetyExtension from "../extensions/safety/index.ts";
 
@@ -20,11 +21,13 @@ function harness() {
         hasUI: true,
         signal: new AbortController().signal,
         ui: { select, confirm, notify: vi.fn() },
-        sessionManager: { getBranch: () => [] },
+        sessionManager: { getBranch: () => [], getSessionId: () => "one" },
     };
     safetyExtension({
+        events: createEventBus(),
         on: (name: string, handler: any) => { handlers[name] = handler; },
         registerCommand: (name: string, command: any) => { commands[name] = command; },
+        registerShortcut: () => {},
         appendEntry: (customType: string, data: any) => { entries.push({ customType, data }); },
     } as any);
     return { handlers, commands, ctx, select, confirm, entries };

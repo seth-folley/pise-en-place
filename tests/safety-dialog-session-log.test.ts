@@ -1,3 +1,4 @@
+import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 import safetyExtension from "../extensions/safety/index.ts";
 
@@ -6,8 +7,10 @@ describe("safety dialog session logging", () => {
         const handlers: Record<string, (event: any, ctx: any) => Promise<unknown>> = {};
         const entries: Array<{ type: string; data: unknown }> = [];
         safetyExtension({
+            events: createEventBus(),
             on: (event: string, handler: any) => { handlers[event] = handler; },
             registerCommand: () => {},
+            registerShortcut: () => {},
             appendEntry: (type: string, data: unknown) => { entries.push({ type, data }); },
         } as any);
 
@@ -32,8 +35,10 @@ describe("safety dialog session logging", () => {
         const handlers: Record<string, (event: any, ctx: any) => Promise<unknown>> = {};
         const entries: Array<{ type: string; data: unknown }> = [];
         safetyExtension({
+            events: createEventBus(),
             on: (event: string, handler: any) => { handlers[event] = handler; },
             registerCommand: () => {},
+            registerShortcut: () => {},
             appendEntry: (type: string, data: unknown) => { entries.push({ type, data }); },
         } as any);
 

@@ -14,6 +14,8 @@ import {
 
 import { FAST_STATUS_EVENT, FAST_STATUS_REQUEST, fastIndicatorFor, isFastStatus, type FastStatus } from "../../src/shared/fast-status.ts";
 
+import { SAFETY_STATUS_EVENT, SAFETY_STATUS_REQUEST, isSafetyStatus, type SafetyStatus } from "../../src/shared/safety-status.ts";
+
 type FooterStyle = "dracula" | "minimal" | "off";
 
 type ContextTrace = {
@@ -109,12 +111,20 @@ export default function (pi: ExtensionAPI) {
                 tui.requestRender();
             });
             pi.events.emit(FAST_STATUS_REQUEST, sessionId);
+            let safetyStatus: SafetyStatus | undefined;
+            const unsubscribeSafety = pi.events.on(SAFETY_STATUS_EVENT, status => {
+                if (!isSafetyStatus(status) || status.sessionId !== sessionId) return;
+                safetyStatus = status;
+                tui.requestRender();
+            });
+            pi.events.emit(SAFETY_STATUS_REQUEST, sessionId);
 
             return {
                 dispose() {
                     unsubscribe();
                     unsubscribeAutoCompact();
                     unsubscribeFast();
+                    unsubscribeSafety();
                 },
                 invalidate() {},
                 render(width: number): string[] {
@@ -125,6 +135,9 @@ export default function (pi: ExtensionAPI) {
                     const branch = footerData.getGitBranch();
                     const statuses = [...footerData.getExtensionStatuses().values()].filter(Boolean);
                     const model = ctx.model?.id ?? "no-model";
+                    const safetyText = safetyStatus
+                        ? theme.fg(safetyStatus.promptsEnabled ? "success" : "warning", safetyStatus.promptsEnabled ? "🔒" : "🔓") + " "
+                        : "";
                     const thinkingLevel = ctx.model?.reasoning ? pi.getThinkingLevel() : undefined;
                     const thinkingText = thinkingLevel
                         ? theme.fg(thinkingColor(thinkingLevel), thinkingLevel)
@@ -177,7 +190,7 @@ export default function (pi: ExtensionAPI) {
                     if (style === "minimal") {
                         const left =
                             theme.fg("accent", "π") +
-                            theme.fg("dim", ` ${model}`) +
+                            theme.fg("dim", " ") + safetyText + theme.fg("dim", model) +
                             (thinkingText ? theme.fg("dim", " · ") + thinkingText : "") + fastText;
                         const right = branch ? theme.fg("muted", branch) : "";
                         const tokenUsage =
@@ -201,7 +214,7 @@ export default function (pi: ExtensionAPI) {
                     }
 
                     const modelPart =
-                        theme.fg("text", model) +
+                        safetyText + theme.fg("text", model) +
                         (thinkingText ? theme.fg("dim", " ") + thinkingText : "") + fastText;
                     const leftParts = [
                         theme.fg("accent", theme.bold("π")),

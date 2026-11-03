@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { notifySupacodeAttention } from "../../src/shared/supacode-notifications.ts";
+import { SAFETY_STATUS_EVENT, SAFETY_STATUS_REQUEST, type SafetyStatus } from "../../src/shared/safety-status.ts";
 
 type Hazard = {
     label: string;
@@ -683,6 +684,16 @@ export default function (pi: ExtensionAPI) {
     const explanationRequests = new Map<string, ExplanationRequest>();
     const pendingExplanationCommandKeys = new Set<string>();
     let promptsEnabled = true;
+    let sessionId: string | undefined;
+    const publishMode = () => {
+        if (sessionId === undefined) return;
+        const status: SafetyStatus = { sessionId, promptsEnabled };
+        pi.events.emit(SAFETY_STATUS_EVENT, status);
+    };
+    pi.events.on(SAFETY_STATUS_REQUEST, requestedSessionId => {
+        if (requestedSessionId === sessionId) publishMode();
+    });
+    pi.on("session_shutdown", async () => { sessionId = undefined; });
     let decisionQueue: Promise<void> = Promise.resolve();
 
     // Pi has one extension selector. Serialize hazardous decisions, including nested
@@ -702,6 +713,7 @@ export default function (pi: ExtensionAPI) {
     }
 
     function restoreMode(ctx: ExtensionContext): void {
+        sessionId = ctx.sessionManager.getSessionId();
         promptsEnabled = true;
         for (const entry of ctx.sessionManager.getBranch()) {
             if (entry.type === "custom" && entry.customType === safetyModeEntryType) {
@@ -711,10 +723,35 @@ export default function (pi: ExtensionAPI) {
                 }
             }
         }
+        publishMode();
     }
 
     pi.on("session_start", async (_event, ctx) => restoreMode(ctx));
     pi.on("session_tree", async (_event, ctx) => restoreMode(ctx));
+
+    function notifyMode(ctx: ExtensionContext): void {
+        ctx.ui.notify(
+            promptsEnabled
+                ? "Safety permission prompts are ON for this session."
+                : "Safety permission prompts are OFF for this session. Risky bash commands and protected-file writes will run without safety confirmation.",
+            promptsEnabled ? "info" : "warning",
+        );
+    }
+
+    function toggleMode(ctx: ExtensionContext): void {
+        promptsEnabled = !promptsEnabled;
+        pi.appendEntry(safetyModeEntryType, { version: 1, promptsEnabled });
+        sessionId = ctx.sessionManager.getSessionId();
+        publishMode();
+    }
+
+    pi.registerShortcut("alt+shift+s", {
+        description: "Toggle safety permission prompts for this session",
+        handler: (ctx) => {
+            toggleMode(ctx);
+            notifyMode(ctx);
+        },
+    });
 
     pi.registerCommand("safety", {
         description: "Show or toggle safety permission prompts for this session",
@@ -724,16 +761,8 @@ export default function (pi: ExtensionAPI) {
                 ctx.ui.notify("Usage: /safety [toggle]", "warning");
                 return;
             }
-            if (action === "toggle") {
-                promptsEnabled = !promptsEnabled;
-                pi.appendEntry(safetyModeEntryType, { version: 1, promptsEnabled });
-            }
-            ctx.ui.notify(
-                promptsEnabled
-                    ? "Safety permission prompts are ON for this session."
-                    : "Safety permission prompts are OFF for this session. Risky bash commands and protected-file writes will run without safety confirmation.",
-                promptsEnabled ? "info" : "warning",
-            );
+            if (action === "toggle") toggleMode(ctx);
+            notifyMode(ctx);
         },
     });
 
