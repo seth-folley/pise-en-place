@@ -25,6 +25,8 @@ function harness() {
     };
     safetyExtension({
         events: createEventBus(),
+        registerFlag: () => {},
+        getFlag: () => undefined,
         on: (name: string, handler: any) => { handlers[name] = handler; },
         registerCommand: (name: string, command: any) => { commands[name] = command; },
         registerShortcut: () => {},

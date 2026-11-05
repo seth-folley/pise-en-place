@@ -1,6 +1,6 @@
 # Agent coordination — autonomous communication
 
-Two independently launched Pi sessions can join an isolated team room and communicate without human message forwarding. **Automatic communication is enabled for joined, unpaused agents:** eligible messages wake idle recipients; busy recipients handle them after their current run settles. The broker supports multiple concurrent rooms. Spawning, approved-decision records, and moderator grants remain out of scope.
+Pi sessions can join an isolated team room interactively or through explicit startup flags and communicate without human message forwarding. **Automatic communication is enabled for joined, unpaused agents:** eligible messages wake idle recipients; busy recipients handle them after their current run settles. The broker supports multiple concurrent rooms. A managed spawning tool, approved-decision records, and moderator grants remain out of scope.
 
 Design: [HTML architecture](agent-coordination-communication.html). Wire/storage contract: [protocol v1](agent-coordination-protocol.md).
 
@@ -27,7 +27,7 @@ The detached broker survives the terminal that started it. It exits after **60 s
 
 `npm run team:broker -- health|stop|start|backup <path>` remains optional maintenance, not setup. An enrolled session reconnects automatically after `stop`; detach sessions first when intentionally keeping the service down. Foreground `start` is for diagnostics and intentionally stays running until stopped. No launchd/systemd service is installed.
 
-No coordination sockets, watchers, processes, or timers start in the extension factory. Session startup alone does not enroll anyone. Background heartbeat/reconnect begins only after an explicit join (or exact-session reload restoration).
+No coordination sockets, watchers, processes, or timers start in the extension factory. Session startup without team flags does not enroll anyone. Background heartbeat/reconnect begins only after an explicit join, startup enrollment, or exact-session reload restoration.
 
 ### Updating completion routing and error recovery
 
@@ -63,6 +63,26 @@ A different set of sessions can simultaneously join, for example, `website-redes
 
 No session is discovered or joined by scanning its directory. The tools reject cross-room recipient/thread/message IDs. All model-facing sends/reads name the explicit room ID.
 
+### Launch a new team member with startup flags
+
+With this package installed and the coordination extension enabled, launch Pi in the child's intended working directory:
+
+```bash
+pi --team-room disc-catalog --team-name researcher-1 \
+  "Investigate the catalog schema. Use team_status to find teammates and report your findings with team_send. Do not edit files."
+```
+
+- `--team-room` is the **room name**, not its immutable ID; `--team-name` is a new participant name. Both flags are required together and use the same name rules as `/team join` (an alphanumeric first character, then letters/numbers/dot/hyphen/underscore, max 48 characters).
+- Supplying the flags explicitly authorizes automatic enrollment **without a confirmation dialog**, including TUI, RPC, print, and JSON modes. Role is fixed to `worker` (a display label, not a capability restriction). Eligible peer messages can wake the session and incur model costs under the existing room budget.
+- Enrollment is awaited before initial input is processed. Invalid/incomplete flags are rejected before broker bootstrap. Existing names fail even when disconnected: startup never silently rejoins, recovers another mailbox, or takes over a live binding. Choose a fresh name; use the confirmed interactive `--rejoin` flow for recovery.
+- Flags apply only to the initial `startup` event. `/reload` restores the exact saved binding; `/new`, `/resume`, `/fork`, and `/clone` do not enroll a replacement session, even though Pi retains the original CLI arguments. Restarting with the flags explicitly requests a new enrollment and still requires a fresh name.
+- Startup enrollment errors use Pi's extension-error reporting (including headless modes). They do not terminate Pi or guarantee the initial assignment is stopped. Verify enrollment with `team_status`; do not infer success merely from a running child process. Broker connection failures after enrollment use the existing reconnect behavior.
+- Initial instructions use Pi's ordinary prompt argument; the flags do not inject prompts or copy a parent's transcript. The child loads its own normal project context and tool configuration. This is a normal Pi session, **not** the restricted read-only `subagent` profile. Instructions and enrollment do not expand the user-authorized task or bypass safety checks.
+
+An agent may use its existing terminal/process tools to launch that command **within an already user-authorized delegation**. There is no `team_spawn` tool, terminal launcher, child-process manager, recursive-spawn policy, or new token/cost cap in this change; the launching host remains responsible for process lifetime and supervision.
+
+For persistent headless membership, use `pi --mode rpc --team-room disc-catalog --team-name researcher-1` and send initial instructions through RPC `prompt`. Print/JSON invocations (including automatic print mode when stdio is piped) exit after their supplied prompts; passing team flags does not make them persistent workers. Do not disable the coordination extension in the launched child. When no package is installed, an explicit extension path can be used for development: `pi -e ./extensions/coordination/index.ts --team-room disc-catalog --team-name researcher-1` from this checkout.
+
 ### Recover a previous participant
 
 Names cannot steal an identity. If a name already exists, disconnect/leave its old session, then explicitly rejoin:
@@ -74,7 +94,7 @@ Names cannot steal an identity. If a name already exists, disconnect/leave its o
 This recovers the existing participant/mailbox and can bind it to this session after human confirmation. A **live** binding cannot be taken over; wait for its connection to close or its 20-second heartbeat lease to expire. Existing roles are preserved; rejoin cannot upgrade them.
 
 - `/reload`: restores only the exact same saved participant/session binding, with fresh credentials/generation. If recovery fails, explicitly rejoin.
-- Startup/restart, `/new`, `/resume`, `/fork`, `/clone`: **no automatic enrollment**. Use explicit rejoin as appropriate, including when resuming the same saved session.
+- Startup/restart **without team flags**, `/new`, `/resume`, `/fork`, `/clone`: **no automatic enrollment**. Use explicit rejoin as appropriate, including when resuming the same saved session. Startup flags enroll new names only, not old mailboxes.
 - Network/broker reconnect while the same session remains enrolled: automatic bounded backoff, then eligible pending work can wake the agent at idle. Historical/recorded/uncertain deliveries are not automatically replayed. An interrupted automatic run conservatively pauses its participant for human review.
 - `/team leave`: stops delivery; keeps messages/history. If the broker is unavailable, confirms local detach and stops reconnect attempts, but does not claim the broker recorded a departure.
 - Tree navigation and compaction never undo broker state or resend historical messages.
@@ -250,7 +270,7 @@ Use `/team review <message-id>` and select the affected recipient:
 
 `/team resolve <thread-id>` explicitly closes the discussion. Merely saying “agreed” does not do this. Requests answered, redirected, cancelled, or resolved while someone was away remain inspectable, but cannot be blindly delivered as new work on reconnect.
 
-All human mutation/review controls require TUI confirmation. There is no worker-callable approve, join, delegation, shell-execution, or arbitrary sender tool. RPC/headless human controls are not supported in this pilot: unavailable UI means pending/not granted. Headless agents can use the structured tools once explicitly bound by an appropriate future host; enrollment in this version is designed for TUI sessions.
+All interactive mutation/review controls require TUI confirmation. There is no worker-callable approve, join, delegation, shell-execution, or arbitrary sender tool. RPC/headless interactive controls are not supported: unavailable UI means pending/not granted. **Explicit startup flags are the enrollment-only exception:** they bind a new worker without UI so headless agents can use the structured tools. They do not grant headless rejoin, pause/resume, recovery, or review controls.
 
 ### Delivery uncertainty / recovery
 
@@ -315,7 +335,8 @@ Automated suites use temporary storage, injected clocks, real Unix sockets, fake
 - `store.test.ts`: durable acceptance/restart, idempotency, reply order, pagination/limits, room isolation, name/session fencing, leases/pause, uncertainty/retry/reconciliation, human review and schema preservation.
 - `transport.test.ts`: real socket/SQLite exchanges, concurrent sends, authenticated controls, protocol framing/rejection, private paths, single-broker ownership, restart and failure containment.
 - `delivery.test.ts`: safe manual insertion, busy/pause boundary, insertion/receipt crash window, ephemeral uncertainty, persisted deduplication, exact-session evidence, widget summary semantics.
-- `extension.test.ts`: actual extension factory against fake Pi host + real broker; explicit/declined/headless enrollment, manual-insertion behavior, width bounds, reload identity and replacement detach, offline status/leave.
+- `extension.test.ts`: actual extension factory against fake Pi host + real broker; confirmed/declined joins, startup-flag enrollment in all four modes, malformed-flag rejection before bootstrap, no implicit name recovery, reload identity and replacement detach with retained flags, manual-insertion behavior, width bounds, offline status/leave.
+- `startup-cli.test.ts`: real offline Pi CLI subprocesses in RPC mode with temporary runtime storage; CLI flag parsing, cold enrollment before input without confirmation/model calls, no flag reuse after `/new`, and headless extension-error reporting without broker bootstrap for malformed flags.
 - `managed.test.ts`: concurrent cold-starts from independent processes, SIGKILL/stale-socket recovery without losing room identity, live-agent preservation, idle shutdown and restart. The extension suite also tests confirmed `/team join` from a fresh directory and that a declined join creates no control key.
 - `cli.test.ts`: separate packaged broker process plus independently launched fake clients exchange an offline question/reply, create a consistent private backup, and stop cleanly. This is a process-level smoke test, not a live Pi/LLM walkthrough.
 

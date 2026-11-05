@@ -4,7 +4,7 @@ import { TeamClient, controlCall, type ControlOperations, type OperationParams, 
 import { deliverOne, findPersistedEntry, PEER_MESSAGE_TYPE, reconcileDelivery, type DeliveryAdapter } from "../../src/coordination/delivery.ts";
 import { ensureBroker } from "../../src/coordination/managed.ts";
 import { teamPaths } from "../../src/coordination/paths.ts";
-import { HEARTBEAT_MS, safeText, type Binding, type Credential, type Message, type Page, type Runtime, type Status } from "../../src/coordination/protocol.ts";
+import { HEARTBEAT_MS, safeText, slug, type Binding, type Credential, type Message, type Page, type Runtime, type Status } from "../../src/coordination/protocol.ts";
 import { TeamNavigationCache, type TeamNavigationSnapshot } from "../../src/coordination/navigation.ts";
 import { INSPECT_ENTRY_TYPE as INSPECT, MEMBERSHIP_ENTRY_TYPE as MEMBERSHIP, WIDGET_ID as WIDGET } from "./constants.ts";
 import { renderWidget } from "./rendering.ts";
@@ -37,6 +37,7 @@ export class CoordinationRuntime {
     private locallyPaused = false;
     private deliveryBusy = false;
     private joinInFlight?: Promise<boolean>;
+    private startupHandled = false;
     private automatic?: AutomaticDelivery;
     private _lastError = "";
     private humanInput = false;
@@ -195,13 +196,13 @@ export class CoordinationRuntime {
     reconcile(client: TeamClient, context: ExtensionContext, binding: Binding, delivery: Message["deliveries"][number]): Promise<boolean> { return reconcileDelivery(client, this.adapter(context, binding), delivery); }
     control<Name extends keyof ControlOperations & string>(operation: Name, params: OperationParams<ControlOperations, Name>): Promise<OperationResult<ControlOperations, Name>> { return controlCall(teamPaths(), operation, params); }
 
-    join(context: ExtensionCommandContext, room: string, name: string, role: string, rejoin: boolean): Promise<boolean> {
+    join(context: ExtensionContext, room: string, name: string, role: string, rejoin: boolean): Promise<boolean> {
         if (this.joinInFlight) return Promise.reject(new Error("Another team join is already in progress."));
         const task = this.performJoin(context, room, name, role, rejoin);
         this.joinInFlight = task;
         return task.finally(() => { if (this.joinInFlight === task) this.joinInFlight = undefined; });
     }
-    private async performJoin(context: ExtensionCommandContext, room: string, name: string, role: string, rejoin: boolean): Promise<boolean> {
+    private async performJoin(context: ExtensionContext, room: string, name: string, role: string, rejoin: boolean): Promise<boolean> {
         const epoch = this.epoch;
         await ensureBroker(teamPaths());
         if (epoch !== this.epoch || !this.current(context)) throw new Error("Session changed during startup; no enrollment sent.");
@@ -246,6 +247,22 @@ export class CoordinationRuntime {
     setLocalPaused(paused: boolean): void { this.locallyPaused = paused; }
     resumeAutomatic(): void { this.automatic?.resume(); }
 
+    private async joinFromStartupFlags(context: ExtensionContext): Promise<void> {
+        const room = this.pi.getFlag("team-room"), name = this.pi.getFlag("team-name");
+        if (room === undefined && name === undefined) return;
+        try {
+            if (room === undefined || name === undefined) throw new Error("--team-room and --team-name must be supplied together.");
+            // Validate before broker bootstrap so malformed flags create no runtime data.
+            const params = { room, name };
+            const validatedRoom = slug(params, "room"), validatedName = slug(params, "name");
+            // Explicit startup flags authorize a new worker only, never mailbox recovery/takeover.
+            await this.join(context, validatedRoom, validatedName, "worker", false);
+        } catch (error) {
+            // Let Pi report extension errors in every mode, including print/JSON where notify is a no-op.
+            throw new Error(`Team startup enrollment failed: ${errorText(error)}`);
+        }
+    }
+
     async sessionStart(event: { reason: string }, context: ExtensionContext): Promise<void> {
         if (this.ctx && this.ctx.sessionManager.getSessionId() !== context.sessionManager.getSessionId()) {
             const staleClient = this._client;
@@ -255,6 +272,11 @@ export class CoordinationRuntime {
         }
         this.ctx = context;
         this.runtime = context.isIdle() ? "idle" : "working";
+        if (event.reason === "startup" && !this.startupHandled) {
+            this.startupHandled = true;
+            await this.joinFromStartupFlags(context);
+            return;
+        }
         if (event.reason !== "reload") return;
         const latest = [...context.sessionManager.getEntries()].reverse().find((entry) => entry.type === "custom" && entry.customType === MEMBERSHIP);
         if (latest?.type !== "custom") return;
@@ -277,7 +299,7 @@ export class CoordinationRuntime {
         }
     }
     async shutdown(): Promise<void> {
-        // Let an explicitly confirmed join finish before invalidating its epoch, then detach normally.
+        // Let an explicitly authorized join finish before invalidating its epoch, then detach normally.
         await this.joinInFlight?.catch(() => false);
         this.automatic?.dispose();
         this.automatic = undefined;

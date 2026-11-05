@@ -5,7 +5,7 @@ import safetyExtension from "../extensions/safety/index.ts";
 
 type Entry = { type: "custom"; customType: string; data: unknown };
 
-function harness(initialBranch: Entry[] = []) {
+function harness(initialBranch: Entry[] = [], startupMode?: string | boolean) {
     const handlers: Record<string, (event: any, ctx: any) => Promise<any>> = {};
     const commands: Record<string, { handler: (args: string, ctx: any) => Promise<void> }> = {};
     const shortcuts: Record<string, { handler: (ctx: any) => Promise<void> | void }> = {};
@@ -14,19 +14,93 @@ function harness(initialBranch: Entry[] = []) {
     const select = vi.fn(async () => "Block");
     const confirm = vi.fn(async () => false);
     const events = createEventBus();
+    const registerFlag = vi.fn();
+    const getFlag = vi.fn(() => startupMode);
     const ctx = { hasUI: true, ui: { notify, select, confirm }, sessionManager: { getBranch: () => branch, getSessionId: () => "one" } };
     safetyExtension({
-        events,
+        events, registerFlag, getFlag,
         on: (name: string, handler: any) => { handlers[name] = handler; },
         registerCommand: (name: string, command: any) => { commands[name] = command; },
         registerShortcut: (key: string, shortcut: any) => { shortcuts[key] = shortcut; },
         appendEntry: (customType: string, data: unknown) => { branch.push({ type: "custom", customType, data }); },
     } as any);
-    return { events, handlers, commands, shortcuts, branch, ctx, notify, select, confirm };
+    return { events, handlers, commands, shortcuts, branch, ctx, notify, select, confirm, registerFlag, getFlag };
 }
 
 const bash = { toolName: "bash", input: { command: "rm generated/output" } };
 const write = { toolName: "write", input: { path: "/etc/example.conf" } };
+
+describe("safety startup flag", () => {
+    it.each([true, false])("--safety off bypasses direct/nested tools and user bash without confirmation (hasUI: %s)", async (hasUI) => {
+        const h = harness([], "off");
+        h.ctx.hasUI = hasUI;
+        expect(h.registerFlag).toHaveBeenCalledWith("safety", expect.objectContaining({ type: "string" }));
+        expect(h.getFlag).not.toHaveBeenCalled();
+        const receive = vi.fn(); h.events.on(SAFETY_STATUS_EVENT, receive);
+        await h.handlers.session_start({ reason: "startup" }, h.ctx);
+        expect(receive).toHaveBeenLastCalledWith({ sessionId: "one", promptsEnabled: false });
+        expect(h.notify).toHaveBeenLastCalledWith(expect.stringContaining("OFF"), "warning");
+        for (const event of [bash, write, { ...write, toolName: "edit" }, { ...bash, parentToolCallId: "parent" }]) {
+            expect(await h.handlers.tool_call(event, h.ctx)).toBeUndefined();
+        }
+        expect(await h.handlers.user_bash({ command: "rm generated/output" }, h.ctx)).toBeUndefined();
+        expect(h.select).not.toHaveBeenCalled(); expect(h.confirm).not.toHaveBeenCalled();
+        expect(h.branch).toEqual([{ type: "custom", customType: "pise-en-place:safety-mode", data: { version: 1, promptsEnabled: false } }]);
+        await h.commands.safety.handler("toggle", h.ctx);
+        expect(await h.handlers.tool_call(bash, h.ctx)).toMatchObject({ block: true });
+    });
+
+    it("--safety on overrides a saved off mode on process startup", async () => {
+        const h = harness([{ type: "custom", customType: "pise-en-place:safety-mode", data: { version: 1, promptsEnabled: false } }], "on");
+        await h.handlers.session_start({ reason: "startup" }, h.ctx);
+        expect(h.notify).toHaveBeenLastCalledWith(expect.stringContaining("ON"), "info");
+        expect(h.branch.at(-1)?.data).toEqual({ version: 1, promptsEnabled: true });
+        expect(await h.handlers.tool_call(write, h.ctx)).toMatchObject({ block: true });
+    });
+
+    it.each(["bad", "", "OFF", true])("rejects an invalid --safety value without disabling prompts: %j", async (mode) => {
+        const h = harness([], mode);
+        await expect(h.handlers.session_start({ reason: "startup" }, h.ctx)).rejects.toThrow(/Usage: --safety on\|off/);
+        expect(h.branch).toEqual([]);
+        expect(await h.handlers.tool_call(bash, h.ctx)).toMatchObject({ block: true });
+    });
+
+    it("does not reapply retained flags after toggles, reload, session replacement, or branch navigation", async () => {
+        const h = harness([], "off");
+        await h.handlers.session_start({ reason: "startup" }, h.ctx);
+        await h.commands.safety.handler("toggle", h.ctx);
+        await h.handlers.session_start({ reason: "startup" }, h.ctx);
+        expect(h.getFlag).toHaveBeenCalledOnce();
+        expect(h.branch).toHaveLength(2);
+        const reload = harness(h.branch, "off");
+        await reload.handlers.session_start({ reason: "reload" }, reload.ctx);
+        expect(reload.getFlag).not.toHaveBeenCalled();
+        expect(await reload.handlers.tool_call(bash, reload.ctx)).toMatchObject({ block: true });
+        for (const reason of ["new", "resume", "fork"]) {
+            const replacement = harness([], "off");
+            await replacement.handlers.session_start({ reason }, replacement.ctx);
+            expect(replacement.getFlag).not.toHaveBeenCalled();
+            expect(replacement.branch).toEqual([]);
+            expect(await replacement.handlers.tool_call(bash, replacement.ctx)).toMatchObject({ block: true });
+        }
+        h.branch.length = 0;
+        await h.handlers.session_tree({}, h.ctx);
+        expect(await h.handlers.tool_call(bash, h.ctx)).toMatchObject({ block: true });
+    });
+
+    it("restores saved off mode without a flag and defaults fresh startup to on", async () => {
+        const h = harness([], "off");
+        await h.handlers.session_start({ reason: "startup" }, h.ctx);
+        const resumed = harness(h.branch);
+        await resumed.handlers.session_start({ reason: "startup" }, resumed.ctx);
+        expect(await resumed.handlers.tool_call(bash, resumed.ctx)).toBeUndefined();
+        const fresh = harness();
+        await fresh.handlers.session_start({ reason: "startup" }, fresh.ctx);
+        expect(await fresh.handlers.tool_call(bash, fresh.ctx)).toMatchObject({ block: true });
+        expect(fresh.branch).toHaveLength(1); // Only the displayed block decision, no mode override entry.
+        expect(fresh.branch[0].customType).toBe("pise-en-place:safety-dialog");
+    });
+});
 
 describe("session safety toggle", () => {
     it("toggles immediately via Alt+Shift+S without confirmation and shares command state", async () => {

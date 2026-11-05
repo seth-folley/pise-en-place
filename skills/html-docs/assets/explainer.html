@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="An illustrative explainer about starting with a skill before adding document tooling.">
+  <title>A skill first — Explainer</title>
+  <!-- Authoring starter, not a generated report. Replace all example content and metadata.
+       Keep the embedded base stylesheet in sync across the three bundled templates. -->
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #17181d; --surface: #202229; --surface-raised: #292c35;
+      --text: #eeedf3; --muted: #b1b2c0; --line: #414451;
+      --violet: #bcabfa; --teal: #86d8cc; --amber: #e3bf83; --ink-on-accent: #17181d;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+      --radius: 12px; --space: clamp(24px, 5vw, 64px);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-padding-top: 24px; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.65 var(--font); }
+    a { color: var(--violet); text-underline-offset: 4px; }
+    a:hover { text-decoration-thickness: 2px; }
+    :focus-visible { outline: 3px solid var(--teal); outline-offset: 5px; }
+    ::selection { background: var(--violet); color: var(--ink-on-accent); }
+    .skip-link { position: absolute; top: 12px; left: 12px; transform: translateY(-180%); padding: 8px 16px; background: var(--surface); z-index: 1; }
+    .skip-link:focus { transform: none; }
+    .page { width: min(1120px, 100%); margin-inline: auto; padding-inline: var(--space); }
+    .masthead, footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 24px; padding-block: 26px; font-size: 13px; }
+    .masthead { border-bottom: 1px solid var(--line); }
+    .brand { font-weight: 650; letter-spacing: .04em; }
+    .status, .section-intro, .copy-secondary { color: var(--muted); }
+    .eyebrow { margin: 0 0 14px; color: var(--violet); font: 12px/1.5 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+    h1, h2, h3, p, figure { margin-top: 0; }
+    h1, h2, h3 { line-height: 1.18; font-weight: 620; text-wrap: balance; }
+    h1 { max-width: 760px; margin-bottom: 22px; font-size: clamp(34px, 4.8vw, 54px); letter-spacing: -.04em; }
+    h2 { margin-bottom: 18px; font-size: clamp(26px, 3.3vw, 36px); letter-spacing: -.025em; }
+    h3 { margin-bottom: 12px; font-size: 20px; letter-spacing: -.015em; }
+    p { margin-bottom: 18px; }
+    .intro { padding-block: 56px 32px; }
+    .lede { max-width: 66ch; margin-bottom: 0; color: var(--muted); font-size: 19px; }
+    .section { padding-block: 36px 42px; border-top: 1px solid var(--line); }
+    .section-intro, .copy { max-width: 68ch; }
+    .split { display: grid; grid-template-columns: 1.1fr 1fr; align-items: start; gap: 40px; }
+    .split > *, .tradeoff > * { min-width: 0; }
+    .takeaway { border-left: 3px solid var(--violet); padding-left: 20px; margin-bottom: 26px; }
+    .takeaway strong { display: block; margin-bottom: 6px; font-size: 19px; font-weight: 600; }
+    .takeaway p { color: var(--muted); margin-bottom: 0; }
+    .label { color: var(--muted); font: 11px/1.5 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+    .concept { margin: 0; padding: 26px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+    .concept ol { list-style: none; padding: 0; margin: 16px 0 20px; }
+    .concept li { display: grid; grid-template-columns: 30px 1fr; column-gap: 12px; padding-block: 13px; border-bottom: 1px solid var(--line); }
+    .concept li:last-child { border-bottom: none; }
+    .step-number { color: var(--teal); font: 14px/1.7 var(--mono); }
+    .concept strong { display: block; line-height: 1.4; font-weight: 600; }
+    .concept small { display: block; color: var(--muted); font-size: 14px; line-height: 1.6; margin-top: 3px; }
+    figcaption { color: var(--muted); font-size: 13px; line-height: 1.6; }
+    .table-region { overflow-x: auto; margin-block: 28px; border: 1px solid var(--line); border-radius: var(--radius); }
+    table { width: 100%; min-width: 640px; border-collapse: collapse; text-align: left; font-size: 15px; }
+    caption { padding: 16px 20px; text-align: left; color: var(--muted); background: var(--surface); font-size: 13px; }
+    th, td { padding: 18px 20px; vertical-align: top; border-top: 1px solid var(--line); }
+    thead th { color: var(--muted); font-size: 12px; font-weight: 500; letter-spacing: .04em; }
+    tbody th { width: 24%; font-weight: 600; }
+    tbody td { color: var(--muted); }
+    .recommended { background: var(--surface); }
+    .recommended th { border-left: 3px solid var(--teal); padding-left: 17px; }
+    .recommend-label { display: block; margin-top: 6px; color: var(--teal); font-size: 11px; font-weight: 500; letter-spacing: .04em; }
+    .tradeoff { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+    .tradeoff p { color: var(--muted); font-size: 15px; margin: 0; }
+    .tradeoff h3 { font-size: 17px; margin-bottom: 8px; }
+    .diagram { margin: 28px 0; }
+    .diagram-scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+    .diagram svg { display: block; width: 100%; min-width: 920px; height: auto; font-family: var(--font); }
+    .diagram .node { fill: var(--surface-raised); stroke: var(--line); }
+    .diagram .node-review { stroke: var(--violet); }
+    .diagram .node-output { stroke: var(--teal); }
+    .diagram .node-title { fill: var(--text); font-size: 17px; font-weight: 600; }
+    .diagram .node-detail { fill: var(--muted); font-size: 13px; }
+    .diagram .edge-label { fill: var(--muted); font-size: 12px; }
+    .diagram .edge { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+    .diagram .loop { stroke: var(--violet); stroke-width: 1.5; stroke-dasharray: 5 5; fill: none; }
+    .diagram figcaption { margin-top: 12px; max-width: 85ch; }
+    .walkthrough { padding-left: 22px; max-width: 80ch; margin-bottom: 24px; }
+    .walkthrough li { padding-left: 7px; margin-bottom: 10px; color: var(--muted); font-size: 15px; }
+    .walkthrough strong { color: var(--text); font-weight: 600; }
+    .note { padding: 16px 20px; border-left: 3px solid var(--amber); background: var(--surface); font-size: 14px; color: var(--muted); }
+    .note strong { color: var(--text); font-weight: 600; }
+    footer { color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
+    @media screen and (max-width: 720px) {
+      .intro { padding-top: 36px; }
+      .split, .tradeoff { grid-template-columns: 1fr; gap: 24px; }
+      .section { padding-block: 30px; }
+      .concept { padding: 22px; }
+      .lede { font-size: 17px; }
+    }
+    @media print {
+      :root {
+        color-scheme: light;
+        --bg: #ffffff; --surface: #f5f5f8; --surface-raised: #ffffff;
+        --text: #20212a; --muted: #4c4e5d; --line: #b5b7c1;
+        --violet: #6240a6; --teal: #176b61; --amber: #805a1b;
+      }
+      @page { margin: 16mm; }
+      body { font-size: 10pt; }
+      .page { width: 100%; padding: 0; }
+      .skip-link { display: none; }
+      .intro { padding-block: 24px; }
+      h1 { font-size: 28pt; }
+      h2 { font-size: 21pt; }
+      h3 { font-size: 13pt; }
+      .lede { font-size: 12pt; }
+      .section { padding-block: 20px; }
+      .split { display: block; }
+      .concept { margin-block: 20px; padding: 16px; }
+      .table-region, .diagram-scroll { overflow: visible; }
+      table, .diagram svg { min-width: 0; }
+      th, td { padding: 10px; }
+      .recommended th { padding-left: 7px; }
+      table { font-size: 10pt; }
+      thead { display: table-header-group; }
+      h1, h2, h3, .eyebrow { break-after: avoid; }
+      tr, .concept, .diagram, .note { break-inside: avoid; }
+      p { orphans: 3; widows: 3; }
+      a { color: inherit; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="page">
+    <header class="masthead">
+      <span class="brand">HTML DOCS / EXPLAINER</span>
+      <span class="status">Illustrative example</span>
+    </header>
+    <main id="main">
+      <!-- Replace the title and lede with the reader's main takeaway, not a generic welcome. -->
+      <div class="intro">
+        <p class="eyebrow">A small foundation for visual documents</p>
+        <h1>A skill first. Tooling when it earns its place.</h1>
+        <p class="lede">Take the guesswork out of “create an HTML doc” by standardizing the authoring decisions—not by forcing every idea into the same outline.</p>
+      </div>
+      <section class="section" aria-labelledby="model-title">
+        <h2 id="model-title">Keep the principles consistent.</h2>
+        <div class="split">
+          <div class="copy">
+            <div class="takeaway">
+              <strong>Give the agent a dependable starting point.</strong>
+              <p>Choose a structure, draw only the visuals that help, and check the result before handing it off.</p>
+            </div>
+            <p>A skill with adaptable examples can establish a common level of clarity while leaving room for the subject to shape the explanation.</p>
+            <p>Reusable styling removes routine design decisions. It does not replace the work of finding the reader’s question, supporting claims, or choosing a useful mental model.</p>
+          </div>
+          <!-- Replace this HTML concept figure with the subject's mental model; SVG is optional. -->
+          <figure class="concept" aria-labelledby="concept-caption">
+            <div class="label">A simple mental model</div>
+            <ol>
+              <li><span class="step-number" aria-hidden="true">01</span><div><strong>Structure follows the question</strong><small>Explain an idea, compare options, or trace a flow.</small></div></li>
+              <li><span class="step-number" aria-hidden="true">02</span><div><strong>Visuals reveal relationships</strong><small>Show what a paragraph alone makes hard to see.</small></div></li>
+              <li><span class="step-number" aria-hidden="true">03</span><div><strong>Checks make quality repeatable</strong><small>Review the claims, layout, and portability.</small></div></li>
+            </ol>
+            <figcaption id="concept-caption">The principles stay the same; the document adapts to its subject.</figcaption>
+          </figure>
+        </div>
+      </section>
+      <!-- Optional concrete example. Remove or reshape sections that do not help the explanation. -->
+      <section class="section" aria-labelledby="example-title">
+        <p class="eyebrow">In practice</p>
+        <h2 id="example-title">Same topic, different reader questions.</h2>
+        <div class="tradeoff">
+          <div><h3>“Why start with a skill?”</h3><p>Use an explainer to establish the mental model: consistent authoring guidance first, specialized automation when repeated friction justifies it.</p></div>
+          <div><h3>“How does the work move?”</h3><p>Use a walkthrough to show the sequence from request to draft to review, including the revision loop. The flow matters more than the argument.</p></div>
+        </div>
+      </section>
+      <section class="section" aria-labelledby="implication-title">
+        <h2 id="implication-title">Let observed friction guide the next addition.</h2>
+        <p class="copy">If the same mechanical task keeps recurring, a focused helper may be worthwhile. Until then, a clear workflow and a few reliable visual patterns keep the foundation small and easy to revise.</p>
+        <aside class="note"><strong>Limit of this example:</strong> this is a design rationale, not evidence that a skill alone guarantees consistent or correct output.</aside>
+      </section>
+    </main>
+    <!-- Replace the example footer with meaningful provenance or omit it. -->
+    <footer><span>Illustrative content · adapt before sharing</span><span>Explainer</span></footer>
+  </div>
+</body>
+</html>

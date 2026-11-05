@@ -8,6 +8,7 @@ describe("safety dialog session logging", () => {
         const entries: Array<{ type: string; data: unknown }> = [];
         safetyExtension({
             events: createEventBus(),
+            registerFlag: () => {},
             on: (event: string, handler: any) => { handlers[event] = handler; },
             registerCommand: () => {},
             registerShortcut: () => {},
@@ -36,6 +37,7 @@ describe("safety dialog session logging", () => {
         const entries: Array<{ type: string; data: unknown }> = [];
         safetyExtension({
             events: createEventBus(),
+            registerFlag: () => {},
             on: (event: string, handler: any) => { handlers[event] = handler; },
             registerCommand: () => {},
             registerShortcut: () => {},

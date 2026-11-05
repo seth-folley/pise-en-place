@@ -33,6 +33,17 @@ After changing or installing extensions, run Pi's built-in `/reload` command.
 
 `/safety` reports whether safety permission prompts are on. `/safety toggle` or **Alt+Shift+S** switches them off or back on for the active session without confirmation, with the same notification and 🔒/🔓 footer update. Prompts are on by default; turning them off allows risky bash commands (including user bash) and protected-file writes without this extension's confirmation, even without an interactive UI. Other extensions' confirmations are unaffected. The setting is stored in the session branch, survives `/reload` and session resume, and resets to on in new sessions or branches without the toggle entry.
 
+Startup flags are also supported when the safety extension is loaded:
+
+```bash
+pi --safety off "Initial assignment"
+pi --safety on "Initial assignment"
+```
+
+`--safety off` explicitly disables this extension’s confirmations at process startup without a dialog, including in RPC, print, and JSON modes. `--safety on` explicitly enables them, overriding any saved off mode when reopening a session. The choice is recorded using the same session-branch setting as the toggle and updates the existing footer/status. No flag means the existing saved mode or the default on state is preserved. Only lowercase `on` and `off` are accepted. Pi rejects a missing flag value before startup. Other invalid values are reported through Pi’s extension-error handling without changing the restored mode (Pi may still continue running).
+
+The flag applies once at initial startup, not on `/reload`, `/new`, `/resume`, `/fork`, or `/clone`. Reload and session switches restore the active branch’s saved mode, so later toggles are respected and a fresh session defaults to on. Other extensions’ confirmations, project trust, and team enrollment controls are unaffected; this is not a global permission grant or a sandbox. Combine with team startup flags only when the delegated task authorizes that launch, for example `pi --team-room catalog --team-name worker-1 --safety off "Initial assignment"`.
+
 The same checks and toggle apply to `bash`, `write`, and `edit` calls nested inside codemode. The script itself is not separately gated. Concurrent hazardous calls share a single safety-decision queue with user bash, so each approval belongs to one operation. Cancelling the originating turn dismisses its active safety dialog and blocks its queued hazardous calls without further prompts. Harmless calls do not wait for this queue. Other custom and MCP tools remain outside this extension's checks.
 
 ## Usage and skills

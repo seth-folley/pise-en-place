@@ -681,6 +681,8 @@ function extractToolPath(input: unknown): string | undefined {
 }
 
 export default function (pi: ExtensionAPI) {
+    pi.registerFlag("safety", { description: "Start this session with safety permission prompts on or off: --safety on|off", type: "string" });
+    let startupHandled = false;
     const explanationRequests = new Map<string, ExplanationRequest>();
     const pendingExplanationCommandKeys = new Set<string>();
     let promptsEnabled = true;
@@ -726,7 +728,17 @@ export default function (pi: ExtensionAPI) {
         publishMode();
     }
 
-    pi.on("session_start", async (_event, ctx) => restoreMode(ctx));
+    pi.on("session_start", async (event, ctx) => {
+        restoreMode(ctx);
+        if (event.reason !== "startup" || startupHandled) return;
+        startupHandled = true;
+        // CLI values are available after loading; retained flags must not override later toggles or session switches.
+        const mode = pi.getFlag("safety");
+        if (mode === undefined) return;
+        if (mode !== "on" && mode !== "off") throw new Error("Invalid --safety value. Usage: --safety on|off. The restored session safety mode is unchanged.");
+        setMode(ctx, mode === "on");
+        notifyMode(ctx);
+    });
     pi.on("session_tree", async (_event, ctx) => restoreMode(ctx));
 
     function notifyMode(ctx: ExtensionContext): void {
@@ -738,12 +750,14 @@ export default function (pi: ExtensionAPI) {
         );
     }
 
-    function toggleMode(ctx: ExtensionContext): void {
-        promptsEnabled = !promptsEnabled;
+    function setMode(ctx: ExtensionContext, enabled: boolean): void {
+        promptsEnabled = enabled;
         pi.appendEntry(safetyModeEntryType, { version: 1, promptsEnabled });
         sessionId = ctx.sessionManager.getSessionId();
         publishMode();
     }
+
+    function toggleMode(ctx: ExtensionContext): void { setMode(ctx, !promptsEnabled); }
 
     pi.registerShortcut("alt+shift+s", {
         description: "Toggle safety permission prompts for this session",

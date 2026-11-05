@@ -30,6 +30,7 @@ See the complete command reference in [HTML](docs/commands.html) or its agent-fr
 
 - `extensions/safety/index.ts` detects risky bash, edit, and write operations.
 - Dangerous operations require confirmation before running. `/safety toggle` or **Alt+Shift+S** disables or re-enables these prompts for the current session without confirmation; `/safety` shows the current state. Dracula and minimal footers show 🔒 before the model when safety prompts are on, or 🔓 when off.
+- Start with `pi --safety off "Initial assignment"` to disable this extension’s confirmations without a dialog, or `--safety on` to explicitly enable them (including when reopening a session saved with safety off). Both work headlessly. The startup choice is saved in the session branch; reload respects later toggles, new sessions default to on, and forks/resumes restore their own branch mode without reapplying retained CLI flags. Other extensions’ confirmations are unaffected. See [safety startup details](docs/commands.md#safety).
 - The same checks apply to `bash`, `write`, and `edit` calls nested inside codemode; the outer JavaScript script does not require a separate approval. Concurrent safety decisions are queued one at a time across tool calls and user bash. Cancelling the originating turn dismisses its active dialog and blocks its queued hazardous calls without showing more prompts; harmless calls are not held up by the queue.
 - Safety does not gate other custom or MCP tools, whether called directly or through codemode.
 - A deliberately small, workspace-scoped read-only shell grammar (`find`, `rg`, read-only Git/GitHub queries, shell tests, and safe output piping) runs without confirmation; ambiguous syntax, external paths, and effectful commands remain gated.
@@ -69,6 +70,13 @@ See the complete command reference in [HTML](docs/commands.html) or its agent-fr
 - `/skillz session --disable` bypasses all disabled-skill context, command, file, shell, and subagent guards in memory until reload or session replacement and shows `skillz: blocking off` above the editor; `/skillz session --enable` restores them without changing settings.
 - `/skillz --help` and each subcommand's `--help`/`-h` option show usage details.
 - `/skill-review <name-or-absolute-path>` opens a current-worktree Supacode tab with independent read-only Pi, Codex, and Claude reviews plus automatic consolidation. Tab completion suggests currently loaded skills by name while preserving normal absolute-path completion. The activating Pi session keeps an above-editor status report showing each reviewer’s progress and the consolidation phase through completion. Reviewer sessions remain available in their native CLIs, and outputs are retained under `~/.pi/agent/skill-reviews/<skill-name>/<run-id>/`. Use `--focus` to append review criteria, `--prompt <file.md>` to replace the built-in prompt, `--show-prompt` to preview the exact composed prompts, or `--help` for command usage. The read-only `skill_review_prompt` tool gives agents the exact composed prompts before launch.
+
+### HTML documents
+
+- `skills/html-docs/SKILL.md` guides agents through creating self-contained HTML explainers, comparisons, and diagram-rich system walkthroughs, with offline-friendly defaults and explicit validation limits.
+- Invoke it with `/skill:html-docs <request>`, or ask for an HTML document naturally. Reload Pi after adding or changing the skill.
+- Three self-contained starters share the approved dark style and light print output: [Explainer](skills/html-docs/assets/explainer.html), [Decision brief](skills/html-docs/assets/decision-brief.html), and [System walkthrough](skills/html-docs/assets/system-walkthrough.html). Agents adapt their illustrative content and structure rather than inheriting sample conclusions. Each embeds its CSS; no generator, browser dependency, or publishing command is added.
+- The original [style preview](skills/html-docs/assets/style-preview.html) is retained as a historical visual reference, not a starter. Static tests check starter structure, references, shared CSS consistency, and palette contrast; rendered output still needs browser review.
 
 ### Skill evaluation
 
@@ -117,9 +125,9 @@ See the complete command reference in [HTML](docs/commands.html) or its agent-fr
 
 - `extensions/coordination/index.ts` adds `/team` (including local-ID completion and an explicit dashboard), `team_status`, `team_send`, `team_read`, and a persistent team widget.
 - An automatically managed local Unix-socket broker owns SQLite-backed rooms, messages, inboxes, presence, and delivery recovery. Multiple isolated teams can run concurrently; the pilot joins one room per Pi session.
-- Reload Pi, then `/team join <room> --name <name> --role worker`. Joining starts/reuses the broker automatically; it shuts down after 60 seconds without connections. No normal setup/teardown commands.
+- Reload Pi, then `/team join <room> --name <name> --role worker`. Or launch a new member with `pi --team-room <room-name> --team-name <fresh-name> "Initial assignment"`: the flags authorize automatic enrollment without confirmation, including headless modes, as role `worker`. No implicit rejoin; flags are not reused on session switches. Joining starts/reuses the broker automatically; it shuts down after 60 seconds without connections. No normal setup/teardown commands.
 - Eligible messages automatically wake idle recipients or wait for busy agents to settle. Questions, requested replies, decision requests, and actionable handoffs are eligible; informational traffic never wakes agents.
-- Durable limits: 100 activations/room/rolling hour with no lifetime thread cap, with batching, pause-on-abort, and conservative uncertain-delivery recovery. No spawning or moderator/decision approval tools. Requires Node 24.15+ and Pi 0.87.1+ on macOS/Linux; completion handling is tested against Pi 1.2.0.
+- Durable limits: 100 activations/room/rolling hour with no lifetime thread cap, with batching, pause-on-abort, and conservative uncertain-delivery recovery. No managed spawning or moderator/decision approval tools. Startup flags do not keep print/JSON processes alive; use a terminal or a supervised RPC host for persistent teammates. Requires Node 24.15+ and Pi 0.87.1+ on macOS/Linux; completion handling is tested against Pi 1.2.0.
 - See [setup, commands, privacy, recovery, and live smoke test](docs/agent-coordination.md) and [protocol v1](docs/agent-coordination-protocol.md).
 
 ### Productivity helpers

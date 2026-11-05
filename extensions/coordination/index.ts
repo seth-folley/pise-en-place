@@ -7,6 +7,9 @@ import { registerTeamTools } from "./tools.ts";
 export default function coordination(pi: ExtensionAPI) {
     const runtime = new CoordinationRuntime(pi);
 
+    pi.registerFlag("team-room", { description: "Automatically join this room at startup (requires --team-name; enables peer wakeups)", type: "string" });
+    pi.registerFlag("team-name", { description: "Participant name for --team-room (new member, role worker)", type: "string" });
+
     registerCoordinationRenderers(pi);
     registerTeamTools(pi, runtime);
     registerTeamCommand(pi, runtime);

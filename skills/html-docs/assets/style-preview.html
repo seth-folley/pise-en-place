@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="A proposed dark visual language for HTML explainers, decision briefs, and system walkthroughs.">
+  <title>HTML Docs — Dark Style Preview</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #17181d;
+      --surface: #202229;
+      --surface-raised: #292c35;
+      --text: #eeedf3;
+      --muted: #b1b2c0;
+      --line: #414451;
+      --violet: #bcabfa;
+      --teal: #86d8cc;
+      --amber: #e3bf83;
+      --ink-on-accent: #17181d;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+      --radius: 12px;
+      --space: clamp(24px, 5vw, 64px);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-padding-top: 24px; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.65 var(--font); }
+    a { color: var(--violet); text-underline-offset: 4px; }
+    a:hover { text-decoration-thickness: 2px; }
+    :focus-visible { outline: 3px solid var(--teal); outline-offset: 5px; }
+    ::selection { background: var(--violet); color: var(--ink-on-accent); }
+    .skip-link { position: absolute; top: 12px; left: 12px; transform: translateY(-180%); padding: 8px 16px; background: var(--surface); z-index: 1; }
+    .skip-link:focus { transform: none; }
+    .page { width: min(1120px, 100%); margin-inline: auto; padding-inline: var(--space); }
+    .masthead { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 24px; padding-block: 26px; border-bottom: 1px solid var(--line); font-size: 13px; }
+    .brand { color: var(--text); font-weight: 650; letter-spacing: .04em; }
+    .status { color: var(--muted); }
+    .eyebrow { margin: 0 0 14px; color: var(--violet); font: 12px/1.5 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+    h1, h2, h3, p, figure { margin-top: 0; }
+    h1, h2, h3 { line-height: 1.18; font-weight: 620; text-wrap: balance; }
+    h1 { max-width: 760px; margin-bottom: 22px; font-size: clamp(34px, 4.8vw, 54px); letter-spacing: -.04em; }
+    h2 { margin-bottom: 18px; font-size: clamp(26px, 3.3vw, 36px); letter-spacing: -.025em; }
+    h3 { margin-bottom: 12px; font-size: 20px; letter-spacing: -.015em; }
+    p { margin-bottom: 18px; }
+    .lede { max-width: 66ch; margin-bottom: 0; color: var(--muted); font-size: 19px; line-height: 1.65; }
+    .intro { padding-block: 56px 32px; }
+    nav { display: flex; flex-wrap: wrap; gap: 12px 28px; padding-bottom: 32px; }
+    nav a { color: var(--muted); font-size: 14px; text-decoration: none; }
+    nav a:hover, nav a:focus-visible { color: var(--text); text-decoration: underline; }
+    nav span { margin-right: 7px; color: var(--violet); font-family: var(--mono); font-size: 12px; }
+    .sample { padding-block: 42px 48px; border-top: 1px solid var(--line); }
+    .section-intro { max-width: 68ch; color: var(--muted); }
+    .split { display: grid; grid-template-columns: 1.1fr 1fr; align-items: start; gap: 40px; margin-top: 30px; }
+    .copy { max-width: 65ch; }
+    .copy p:last-child { margin-bottom: 0; }
+    .takeaway { border-left: 3px solid var(--violet); padding-left: 20px; margin-bottom: 26px; }
+    .takeaway strong { display: block; margin-bottom: 6px; font-size: 19px; font-weight: 600; }
+    .takeaway p { color: var(--muted); margin-bottom: 0; }
+    .label { color: var(--muted); font: 11px/1.5 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+    .concept { margin: 0; padding: 26px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+    .concept ol { list-style: none; padding: 0; margin: 16px 0 20px; }
+    .concept li { display: grid; grid-template-columns: 30px 1fr; column-gap: 12px; padding-block: 13px; border-bottom: 1px solid var(--line); }
+    .concept li:last-child { border-bottom: none; }
+    .step-number { color: var(--teal); font: 14px/1.7 var(--mono); }
+    .concept strong { display: block; line-height: 1.4; font-weight: 600; }
+    .concept small { display: block; color: var(--muted); font-size: 14px; line-height: 1.6; margin-top: 3px; }
+    figcaption { color: var(--muted); font-size: 13px; line-height: 1.6; }
+    .table-region { overflow-x: auto; margin-block: 28px; border: 1px solid var(--line); border-radius: var(--radius); }
+    table { width: 100%; min-width: 640px; border-collapse: collapse; text-align: left; font-size: 15px; }
+    caption { padding: 16px 20px; text-align: left; color: var(--muted); background: var(--surface); font-size: 13px; }
+    th, td { padding: 18px 20px; vertical-align: top; border-top: 1px solid var(--line); }
+    thead th { color: var(--muted); font-size: 12px; font-weight: 500; letter-spacing: .04em; }
+    tbody th { width: 24%; font-weight: 600; }
+    tbody td { color: var(--muted); }
+    .recommended { background: var(--surface); }
+    .recommended th { border-left: 3px solid var(--teal); padding-left: 17px; }
+    .recommend-label { display: block; margin-top: 6px; color: var(--teal); font-size: 11px; font-weight: 500; letter-spacing: .04em; }
+    .tradeoff { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+    .tradeoff p { color: var(--muted); font-size: 15px; margin: 0; }
+    .tradeoff h3 { font-size: 17px; margin-bottom: 8px; }
+    .diagram { margin: 28px 0; }
+    .diagram-scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+    .diagram svg { display: block; width: 100%; min-width: 700px; height: auto; font-family: var(--font); }
+    .diagram .node { fill: var(--surface-raised); stroke: var(--line); }
+    .diagram .node-review { stroke: var(--violet); }
+    .diagram .node-output { stroke: var(--teal); }
+    .diagram .node-title { fill: var(--text); font-size: 17px; font-weight: 600; }
+    .diagram .node-detail { fill: var(--muted); font-size: 13px; }
+    .diagram .edge-label { fill: var(--muted); font-size: 12px; }
+    .diagram .edge { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+    .diagram .loop { stroke: var(--violet); stroke-width: 1.5; stroke-dasharray: 5 5; fill: none; }
+    .diagram figcaption { margin-top: 12px; max-width: 85ch; }
+    .walkthrough { padding-left: 22px; max-width: 80ch; margin-bottom: 24px; }
+    .walkthrough li { padding-left: 7px; margin-bottom: 10px; color: var(--muted); font-size: 15px; }
+    .walkthrough strong { color: var(--text); font-weight: 600; }
+    .note { padding: 16px 20px; border-left: 3px solid var(--amber); background: var(--surface); font-size: 14px; color: var(--muted); }
+    .note strong { color: var(--text); font-weight: 600; }
+    .style-notes { padding-block: 30px; border-top: 1px solid var(--line); }
+    .style-notes h2 { font-size: 20px; }
+    .style-notes p { color: var(--muted); font-size: 14px; max-width: 76ch; }
+    .palette { display: flex; flex-wrap: wrap; gap: 12px 24px; list-style: none; padding: 0; margin: 22px 0 0; }
+    .palette li { display: flex; align-items: center; gap: 9px; color: var(--muted); font: 12px/1.5 var(--mono); }
+    .swatch { display: inline-block; width: 16px; height: 16px; border: 1px solid var(--muted); border-radius: 4px; }
+    .swatch-bg { background: var(--bg); }
+    .swatch-surface { background: var(--surface); }
+    .swatch-violet { background: var(--violet); }
+    .swatch-teal { background: var(--teal); }
+    footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding-block: 24px 36px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
+    @media (max-width: 720px) {
+      .intro { padding-top: 36px; }
+      .split, .tradeoff { grid-template-columns: 1fr; gap: 24px; }
+      .sample { padding-block: 32px; }
+      .concept { padding: 22px; }
+      .lede { font-size: 17px; }
+    }
+    @media print {
+      :root {
+        color-scheme: light;
+        --bg: #ffffff;
+        --surface: #f5f5f8;
+        --surface-raised: #ffffff;
+        --text: #20212a;
+        --muted: #4c4e5d;
+        --line: #b5b7c1;
+        --violet: #6240a6;
+        --teal: #176b61;
+        --amber: #805a1b;
+      }
+      @page { margin: 16mm; }
+      body { font-size: 10pt; }
+      .page { width: 100%; padding: 0; }
+      .skip-link, nav, .palette { display: none; }
+      .intro { padding-block: 24px; }
+      h1 { font-size: 28pt; }
+      h2 { font-size: 21pt; }
+      h3 { font-size: 13pt; }
+      .lede { font-size: 12pt; }
+      .sample { padding-block: 24px; }
+      .split { gap: 24px; }
+      .table-region, .diagram-scroll { overflow: visible; }
+      table, .diagram svg { min-width: 0; }
+      th, td { padding: 10px; }
+      .recommended th { padding-left: 7px; }
+      table { font-size: 10pt; }
+      thead { display: table-header-group; }
+      h1, h2, h3, .eyebrow { break-after: avoid; }
+      tr, .concept, .diagram, .note { break-inside: avoid; }
+      p { orphans: 3; widows: 3; }
+      a { color: inherit; }
+      .swatch { print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="page">
+    <header class="masthead">
+      <span class="brand">HTML DOCS <span aria-hidden="true">/</span> STYLE STUDY 01</span>
+      <span class="status">Dark presentation · proposed, not a final template</span>
+    </header>
+
+    <main id="main">
+      <div class="intro">
+        <p class="eyebrow">One visual language. Three ways to explain.</p>
+        <h1>Make the idea<br>easier to see.</h1>
+        <p class="lede">A proposed foundation for documents that explain a concept, support a decision, or walk through a system. Quiet surfaces, readable detail, and visuals that do real work.</p>
+      </div>
+      <nav aria-label="Preview layouts">
+        <a href="#explainer"><span>01</span> Explainer</a>
+        <a href="#decision"><span>02</span> Decision brief</a>
+        <a href="#system"><span>03</span> System walkthrough</a>
+        <a href="#style">Style notes</a>
+      </nav>
+
+      <section class="sample" id="explainer" aria-labelledby="explainer-title">
+        <p class="eyebrow">01 / Explainer</p>
+        <h2 id="explainer-title">A skill first. Tooling when it earns its place.</h2>
+        <p class="section-intro">Example subject: how to take the guesswork out of “create an HTML doc” without building a publishing system.</p>
+        <div class="split">
+          <div class="copy">
+            <div class="takeaway">
+              <strong>Standardize the decisions, not every document.</strong>
+              <p>Give the agent a dependable way to choose structure, draw diagrams, and check the result. Leave room for the subject to shape the explanation.</p>
+            </div>
+            <p>A useful foundation is a skill with a few adaptable examples. It can establish a common level of clarity without requiring every idea to fit the same outline.</p>
+            <p>Later, repeated friction can justify a helper: perhaps an overflow check or a diagram renderer. Those additions should solve observed problems rather than anticipate every possible document.</p>
+          </div>
+          <figure class="concept" aria-labelledby="concept-caption">
+            <div class="label">A simple mental model</div>
+            <ol>
+              <li><span class="step-number" aria-hidden="true">01</span><div><strong>Structure follows the question</strong><small>Explain an idea, compare options, or trace a flow.</small></div></li>
+              <li><span class="step-number" aria-hidden="true">02</span><div><strong>Visuals reveal relationships</strong><small>Show what a paragraph alone makes hard to see.</small></div></li>
+              <li><span class="step-number" aria-hidden="true">03</span><div><strong>Checks make quality repeatable</strong><small>Review the claims, layout, and portability.</small></div></li>
+            </ol>
+            <figcaption id="concept-caption">Keep these principles consistent. Adapt the document around them.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="sample" id="decision" aria-labelledby="decision-title">
+        <p class="eyebrow">02 / Decision brief</p>
+        <h2 id="decision-title">Choose the smallest useful foundation.</h2>
+        <p class="section-intro">For this initial scope, prefer a skill and adaptable examples. Introduce executable tooling only when the authoring workflow exposes a concrete need.</p>
+        <div class="table-region" role="region" aria-label="Foundation options comparison; scroll horizontally on narrow screens" tabindex="0">
+          <table>
+            <caption>Illustrative tradeoffs for the first version—not a benchmark.</caption>
+            <thead><tr><th scope="col">Approach</th><th scope="col">What it provides</th><th scope="col">What it asks of us</th></tr></thead>
+            <tbody>
+              <tr class="recommended"><th scope="row">Skill + examples<span class="recommend-label">RECOMMENDED START</span></th><td>Authoring guidance, visual patterns, and a shared quality checklist.</td><td>Agents still adapt the HTML. Consistency depends on following the guidance.</td></tr>
+              <tr><th scope="row">Document generator</th><td>A repeatable renderer for a defined content structure.</td><td>An input format, rendering logic, and decisions about what does not fit.</td></tr>
+              <tr><th scope="row">Pi extension</th><td>A place for workflow integration, commands, or automated checks.</td><td>A new interface and runtime behavior to maintain before those needs are established.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="tradeoff">
+          <div><h3>What we gain</h3><p>A foundation we can use and revise immediately, without a build pipeline or a new content schema.</p></div>
+          <div><h3>When to reconsider</h3><p>When the same mechanical work keeps recurring—or manual adaptation produces defects that a focused tool could prevent.</p></div>
+        </div>
+      </section>
+
+      <section class="sample" id="system" aria-labelledby="system-title">
+        <p class="eyebrow">03 / System walkthrough</p>
+        <h2 id="system-title">Make the review loop visible.</h2>
+        <p class="section-intro">A conceptual authoring workflow, not an automated pipeline. The document stays local; review findings feed back into the draft.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll" role="region" aria-label="Authoring workflow diagram; scroll horizontally on narrow screens" tabindex="0">
+            <svg viewBox="0 0 920 300" role="img" aria-labelledby="flow-title flow-description">
+              <title id="flow-title">From request to reviewed HTML document</title>
+              <desc id="flow-description">The request supplies scope to the draft. The draft supplies HTML to review. Review findings loop back to the draft for revision. After review, hand off the document with the checks performed and any limitations.</desc>
+              <defs>
+                <marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/></marker>
+                <marker id="revision-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="var(--violet)"/></marker>
+              </defs>
+              <text x="30" y="33" class="edge-label">LOCAL AUTHORING · conceptual flow</text>
+              <rect x="30" y="100" width="155" height="92" rx="10" class="node"/>
+              <text x="50" y="135" class="node-title">Request</text>
+              <text x="50" y="160" class="node-detail">Audience + goal</text>
+              <path d="M 185 146 H 265" class="edge" marker-end="url(#flow-arrow)"/>
+              <text x="225" y="130" text-anchor="middle" class="edge-label">scope</text>
+              <rect x="270" y="100" width="155" height="92" rx="10" class="node"/>
+              <text x="290" y="135" class="node-title">Draft</text>
+              <text x="290" y="160" class="node-detail">Prose + diagrams</text>
+              <path d="M 425 146 H 505" class="edge" marker-end="url(#flow-arrow)"/>
+              <text x="465" y="130" text-anchor="middle" class="edge-label">HTML</text>
+              <rect x="510" y="100" width="155" height="92" rx="10" class="node node-review"/>
+              <text x="530" y="135" class="node-title">Review</text>
+              <text x="530" y="160" class="node-detail">Claims + rendering</text>
+              <path d="M 665 146 H 745" class="edge" marker-end="url(#flow-arrow)"/>
+              <text x="705" y="130" text-anchor="middle" class="edge-label">handoff</text>
+              <rect x="750" y="100" width="140" height="92" rx="10" class="node node-output"/>
+              <text x="770" y="135" class="node-title">Deliver</text>
+              <text x="770" y="160" class="node-detail">File + check notes</text>
+              <path d="M 587 192 V 248 H 347 V 197" class="loop" marker-end="url(#revision-arrow)"/>
+              <text x="467" y="274" text-anchor="middle" class="edge-label">Revise when review finds a problem</text>
+            </svg>
+          </div>
+          <figcaption>Read left to right. The dashed return path means revision, not another output. Delivery includes what was checked and anything still unverified.</figcaption>
+        </figure>
+        <ol class="walkthrough">
+          <li><strong>Set the scope.</strong> Establish the reader, takeaway, sources, and output location before choosing a layout.</li>
+          <li><strong>Draft the explanation.</strong> Use HTML for structure and inline SVG when connected relationships need precise placement.</li>
+          <li><strong>Review and revise.</strong> Check the content and portability. Where browser tooling is available, inspect desktop and narrow layouts too.</li>
+        </ol>
+        <aside class="note"><strong>A useful boundary:</strong> source review is not visual verification. If the agent cannot inspect the rendered document, the handoff should say so—not imply the layout was tested.</aside>
+      </section>
+
+      <section class="style-notes" id="style" aria-labelledby="style-title">
+        <h2 id="style-title">What to judge in this preview</h2>
+        <p>The darkness of the canvas, reading density, accent colors, and diagram treatment. The three layouts share typography and spacing, but they are not intended to become one compulsory outline.</p>
+        <p>System fonts only. No JavaScript, remote assets, or build step. Print styles switch to a light palette. This is a styling proposal; the reusable templates have not been created yet.</p>
+        <ul class="palette" aria-label="Proposed screen palette">
+          <li><span class="swatch swatch-bg" aria-hidden="true"></span>Canvas #17181D</li>
+          <li><span class="swatch swatch-surface" aria-hidden="true"></span>Surface #202229</li>
+          <li><span class="swatch swatch-violet" aria-hidden="true"></span>Violet #BCABFA</li>
+          <li><span class="swatch swatch-teal" aria-hidden="true"></span>Teal #86D8CC</li>
+        </ul>
+      </section>
+    </main>
+    <footer><span>HTML Docs · Dark style preview</span><span>Shared language, flexible structure.</span></footer>
+  </div>
+</body>
+</html>

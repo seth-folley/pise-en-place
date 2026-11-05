@@ -16,7 +16,7 @@ type Entry = { type: string; customType?: string; data?: unknown; details?: unkn
 type Listener = (event: Record<string, unknown>, ctx: ExtensionContext) => unknown;
 const cleanups: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const fn of cleanups.splice(0).reverse()) await fn(); vi.unstubAllEnvs(); });
-function fakeSession(sessionId: string, sessionFile: string, entries: Entry[] = []) {
+function fakeSession(sessionId: string, sessionFile: string, entries: Entry[] = [], flags: Record<string, string | boolean | undefined> = {}) {
     const events = new Map<string, Listener>();
     const tools = new Map<string, ToolDefinition>();
     let command: (args: string, ctx: ExtensionCommandContext) => Promise<void>;
@@ -33,6 +33,9 @@ function fakeSession(sessionId: string, sessionFile: string, entries: Entry[] = 
         entries.push(entry); appendFileSync(sessionFile, JSON.stringify(entry) + "\n");
     });
     const notify = vi.fn(); const setWidget = vi.fn();
+    const confirm = vi.fn(async () => approval);
+    const registeredFlags = new Map<string, unknown>();
+    const getFlag = vi.fn((name: string) => flags[name]);
     const custom = vi.fn(async (factory: Function) => new Promise<unknown>((resolve) => {
         let closed = false;
         const done = (value: unknown) => { if (!closed) { closed = true; activeCustom = undefined; resolve(value); } };
@@ -48,10 +51,11 @@ function fakeSession(sessionId: string, sessionFile: string, entries: Entry[] = 
             throw new Error("Nested tool execution is not implemented by this fixture");
         }),
         sessionManager: { getSessionId: () => sessionId, getSessionFile: () => sessionFile, getEntries: () => entries },
-        ui: { setWidget, notify, custom, confirm: async () => approval, select: async () => undefined, editor: async () => undefined },
+        ui: { setWidget, notify, custom, confirm, select: async () => undefined, editor: async () => undefined },
     } as unknown as ExtensionCommandContext & ExtensionToolContext;
     const pi = {
         on(name: string, handler: Listener) { events.set(name, handler); },
+        registerFlag(name: string, options: unknown) { registeredFlags.set(name, options); }, getFlag,
         registerTool(tool: ToolDefinition) { tools.set(tool.name, tool); },
         registerCommand(_name: string, definition: { handler: typeof command; getArgumentCompletions?: (prefix: string) => unknown }) { command = definition.handler; commandCompletions = definition.getArgumentCompletions; },
         registerEntryRenderer() {}, registerMessageRenderer() {}, sendMessage, appendEntry,
@@ -61,19 +65,22 @@ function fakeSession(sessionId: string, sessionFile: string, entries: Entry[] = 
     cleanups.push(() => emit("session_shutdown", { reason: "quit" }));
     const execute = (name: string, params: Record<string, unknown>) => tools.get(name)!.execute("call-id", params, undefined, undefined, context);
     return {
-        context, emit, entries, tools, sendMessage, notify, setWidget, custom, execute,
+        context, emit, entries, tools, sendMessage, notify, setWidget, custom, execute, confirm, registeredFlags, getFlag,
         command: (args: string) => command(args, context), completions: (prefix: string) => commandCompletions?.(prefix),
         setIdle(v: boolean) { idle = v; }, setApproval(v: boolean) { approval = v; },
         planCustom(...plans: Array<string[] | "hold">) { customPlans.push(...plans); },
         customComponent: () => activeCustom,
     };
 }
-async function setup() {
+async function setup(flags: Record<string, string | boolean | undefined> = {}, mode: ExtensionContext["mode"] = "tui") {
     const root = mkdtempSync("/tmp/pi-team-ext-"); cleanups.push(() => rmSync(root, { recursive: true, force: true }));
     vi.stubEnv("PI_CODING_AGENT_DIR", root);
     const paths = teamPaths(), broker = await startBroker(paths); cleanups.push(() => broker.stop());
     const file = join(root, "app.jsonl"); writeFileSync(file, "");
-    const app = fakeSession("app-session", file); await app.emit("session_start", { reason: "startup" });
+    const app = fakeSession("app-session", file, [], flags);
+    app.context.mode = mode; app.context.hasUI = mode === "tui" || mode === "rpc";
+    expect(app.getFlag).not.toHaveBeenCalled(); // Flags must be read after CLI parsing, not in the factory.
+    await app.emit("session_start", { reason: "startup" });
     return { root, paths, broker, file, app };
 }
 function structuredResult(value: unknown): Record<string, unknown> {
@@ -84,7 +91,68 @@ function structuredResult(value: unknown): Record<string, unknown> {
     return parsed as Record<string, unknown>;
 }
 
-describe("Pi extension lifecycle and manual-only boundaries", () => {
+describe("Pi extension lifecycle and explicit enrollment boundaries", () => {
+    it.each(["tui", "rpc", "print", "json"] as const)("startup flags enroll a worker without confirmation in %s mode", async (mode) => {
+        const s = await setup({ "team-room": "catalog", "team-name": "app" }, mode);
+        expect([...s.app.registeredFlags.keys()]).toEqual(["team-room", "team-name"]);
+        expect(s.app.confirm).not.toHaveBeenCalled();
+        expect(structuredResult(await s.app.execute("team_status", {}))).toMatchObject({
+            operation: "status", participants: [{ name: "app", role: "worker", presence: "connected" }],
+        });
+        expect(s.app.entries.filter(entry => entry.customType === "team-binding-v1")).toHaveLength(1);
+        expect(JSON.stringify(s.app.entries)).not.toContain('"token"');
+        expect(s.app.sendMessage).not.toHaveBeenCalled();
+        await s.app.emit("session_start", { reason: "startup" });
+        expect(s.app.entries.filter(entry => entry.customType === "team-binding-v1")).toHaveLength(1);
+    });
+    it.each([
+        { "team-room": "catalog" }, { "team-name": "app" },
+        { "team-room": "", "team-name": "app" }, { "team-room": "catalog", "team-name": "bad name" },
+        { "team-room": "../other", "team-name": "app" }, { "team-room": "catalog", "team-name": "x".repeat(49) },
+        { "team-room": "catalog", "team-name": true },
+    ])("rejects incomplete/malformed startup flags before broker bootstrap: %j", async (flags) => {
+        const root = mkdtempSync("/tmp/pi-team-flags-"); cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+        vi.stubEnv("PI_CODING_AGENT_DIR", root);
+        const file = join(root, "app.jsonl"); writeFileSync(file, "");
+        const app = fakeSession("invalid-session", file, [], flags);
+        await expect(app.emit("session_start", { reason: "startup" })).rejects.toThrow(/Team startup enrollment failed/);
+        expect(existsSync(teamPaths().control)).toBe(false);
+        expect(existsSync(teamPaths().socket)).toBe(false);
+        expect(app.entries).toEqual([]);
+        expect(app.confirm).not.toHaveBeenCalled();
+        await expect(app.execute("team_status", {})).rejects.toThrow(/Not enrolled/);
+    });
+    it("startup flags never recover an existing name or take over a live binding", async () => {
+        const s = await setup({ "team-room": "catalog", "team-name": "app" });
+        const file = join(s.root, "duplicate.jsonl"); writeFileSync(file, "");
+        const duplicate = fakeSession("duplicate-session", file, [], { "team-room": "catalog", "team-name": "app" });
+        await expect(duplicate.emit("session_start", { reason: "startup" })).rejects.toThrow(/Team startup enrollment failed/);
+        await s.app.emit("session_shutdown", { reason: "quit" });
+        await expect.poll(() => s.broker.store.db.prepare("SELECT connection_id FROM participants WHERE name='app'").get()?.connection_id).toBeNull();
+        const offline = fakeSession("offline-session", file, [], { "team-room": "catalog", "team-name": "app" });
+        await expect(offline.emit("session_start", { reason: "startup" })).rejects.toThrow(/Team startup enrollment failed/);
+        expect(s.broker.store.db.prepare("SELECT session_id,role FROM participants WHERE name='app'").get()).toEqual({ session_id: "app-session", role: "worker" });
+        expect(duplicate.entries).toEqual([]); expect(offline.entries).toEqual([]);
+    });
+    it("reload restores flagged enrollment but session replacement ignores the original flags", async () => {
+        const flags = { "team-room": "catalog", "team-name": "app" };
+        const s = await setup(flags);
+        await s.app.emit("session_shutdown", { reason: "reload" });
+        await expect.poll(() => s.broker.store.db.prepare("SELECT connection_id FROM participants WHERE name='app'").get()?.connection_id).toBeNull();
+        const reloaded = fakeSession("app-session", s.file, s.app.entries, flags);
+        await reloaded.emit("session_start", { reason: "reload" });
+        expect(reloaded.getFlag).not.toHaveBeenCalled();
+        expect(structuredResult(await reloaded.execute("team_status", {}))).toMatchObject({ operation: "status", participants: [{ name: "app" }] });
+        await reloaded.emit("session_shutdown", { reason: "new" });
+        const file = join(s.root, "replacement.jsonl"); writeFileSync(file, "");
+        for (const reason of ["new", "resume", "fork", "reload"]) {
+            const replacement = fakeSession(`replacement-${reason}`, file, s.app.entries, flags);
+            await replacement.emit("session_start", { reason });
+            expect(replacement.getFlag).not.toHaveBeenCalled();
+            await expect(replacement.execute("team_status", {})).rejects.toThrow(/Not enrolled/);
+        }
+        expect(s.broker.store.db.prepare("SELECT count(*) n FROM participants").get()?.n).toBe(1);
+    });
     it("factory/startup do not enroll, open sockets, or trigger model turns", async () => {
         const s = await setup();
         expect(s.app.tools.get("team_send")?.renderCall).toBe(renderTeamSendCall);
