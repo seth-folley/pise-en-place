@@ -93,6 +93,7 @@
     "LICENSE"
   ],
   "dependencies": {
+    "minimatch": "^10.2.6",
     "tsx": "^4.23.13",
     "yaml": "^2.9.0"
   }

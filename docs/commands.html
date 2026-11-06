@@ -68,7 +68,7 @@
 </tr>
 <tr>
 <td><a href="#skillz"><code>/skillz</code></a></td>
-<td>Check, select, and install agent skill updates</td>
+<td>Import global skills and review/install pinned updates</td>
 </tr>
 <tr>
 <td><a href="#skill-review"><code>/skill-review</code></a></td>
@@ -239,7 +239,8 @@ pi --safety on "Initial assignment"
 <p>Deletes <code>~/.pi/agent/usage/ledger.jsonl</code>. Interactive use asks for confirmation; <code>--yes</code> is required when no confirmation UI is available.</p>
 <p>Most <code>/usage</code> outputs support <code>--json</code>. See <a href="usage-tracking.md">usage tracking</a> and <a href="skill-read-tracking.md">skill-read tracking</a> for the complete data model and privacy details.</p>
 <h3 id="skillz"><code>/skillz</code><a class="anchor" href="#skillz" aria-label="Link to this section">#</a></h3>
-<pre><code class="language-text">/skillz update [--respect-interval]
+<pre><code class="language-text">/skillz add &lt;repository-url&gt;
+/skillz update [--respect-interval]
 /skillz check
 /skillz interactive
 /skillz disable &lt;skill_path&gt;
@@ -250,15 +251,16 @@ pi --safety on "Initial assignment"
 </code></pre>
 <p><code>--help</code> and <code>-h</code> are accepted by the command and each subcommand.</p>
 <ul>
-<li><code>update</code>: runs the local skill sync script with <code>--force</code> by default. Pass <code>--respect-interval</code> to honor its configured interval instead.</li>
-<li><code>check</code>: checks version-pinned manifest sources for newer refs without installing them.</li>
-<li><code>interactive</code>: requires interactive UI, opens a selector, updates accepted manifest refs, and syncs the selected changes.</li>
+<li><code>add &lt;repository-url&gt;</code>: requires the interactive TUI. Choose stable GitHub release tracking (recommended when available) or default-branch tracking, select discovered skills, then confirm their immutable commit and global destinations. Accepts HTTPS Git repository URLs. Never asks for a SHA or silently overwrites an existing skill.</li>
+<li><code>update</code>: syncs already-approved commits without advancing them. Pass <code>--respect-interval</code> to honor the configured sync interval. Legacy tags without recorded commits require initial approval through <code>interactive</code> first.</li>
+<li><code>check</code>: checks tracked releases, branches, and legacy version tags without installing anything.</li>
+<li><code>interactive</code>: requires the interactive TUI. Select updates (initially unchecked), review release notes/commits and changed files, then confirm installation of those exact candidates. Only accepted skills are installed. Cancel leaves pins unchanged.</li>
 <li><code>disable &lt;skill_path&gt;</code>: accepts a project-local skill directory or <code>SKILL.md</code> path and adds its skill name to the current project&#39;s existing context-filter ignore list in <code>~/.pi/agent/settings.json</code>. Tab completion suggests currently discovered project skill directories by name and path. It removes the skill from model context and blocks <code>/skill:&lt;name&gt;</code>, direct Pi file tools, and literal shell references to every file within that skill directory. Pi may still discover it and expose its command in the startup UI. This is workflow enforcement, not an OS security sandbox against arbitrary or obfuscated shell access.</li>
 <li><code>disable --list</code>: lists managed skills with <code>enabled: false</code> in <code>~/.agents/skills/manifest.json</code> and the effective disabled skills for the current Git project.</li>
 <li><code>session --disable</code>: bypasses all project disabled-skill filtering and access guards for the current in-memory session and shows <code>skillz: blocking off</code> above the editor. Disabled skills return to model context, <code>/skill:&lt;name&gt;</code> works, and direct file, shell, and subagent access is allowed. The override resets on <code>/reload</code>, <code>/new</code>, <code>/resume</code>, <code>/fork</code>, or process restart and does not modify settings.</li>
 <li><code>session --enable</code>: restores disabled-skill filtering and access guards immediately.</li>
 </ul>
-<p>The extension also checks pinned versions once at normal session startup, but skips duplicate checks on <code>/reload</code>. It uses <code>~/.agents/skills/manifest.json</code> by default and delegates mutations/install work to the scripts under <code>~/.agents/scripts/</code>.</p>
+<p>The extension also performs read-only checks at normal session startup, skipping <code>/reload</code>. The package owns installation and manifest writes; it no longer invokes scripts under <code>~/.agents/scripts/</code>. The default manifest is <code>~/.agents/skills/manifest.json</code>. Run <code>/reload</code> after installation. See <a href="skill-management.md">skill management</a> for the manifest model, safety limits, migration, and recovery.</p>
 <h2 id="evaluation-and-orchestration">Evaluation and orchestration<a class="anchor" href="#evaluation-and-orchestration" aria-label="Link to this section">#</a></h2>
 <h3 id="skill-eval"><code>/skill-eval</code><a class="anchor" href="#skill-eval" aria-label="Link to this section">#</a></h3>
 <pre><code class="language-text">/skill-eval validate &lt;eval.yaml&gt;

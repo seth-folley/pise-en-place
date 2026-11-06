@@ -61,10 +61,11 @@ See the complete command reference in [HTML](docs/commands.html) or its agent-fr
 
 ### Skill upkeep
 
-- `extensions/skills/update-agent-skills.ts` reads the skills manifest and checks pinned agent skills for newer tags at session start; each remote check times out after 10 seconds.
-- `/skillz check` lists available updates.
-- `/skillz interactive` lets the user choose updates, pins accepted refs, and syncs skills.
-- `/skillz update` syncs skills through the shared shell scripts.
+- `/skillz add <repository-url>` discovers skills in an HTTPS Git repository, lets you choose release or default-branch tracking, and installs selected skills globally at an approved immutable commit. Stable GitHub releases are recommended when available; otherwise the default branch is recommended. No SHA setup question, plugin installation, or setup-script execution.
+- `extensions/skills/update-agent-skills.ts` and `extensions/skills/manager/` own discovery, checks, installation, and rollback; they no longer invoke external global scripts.
+- Startup and `/skillz check` report newer releases/commits without changing installed pins.
+- `/skillz interactive` lets you select updates, review release notes/commits and changed files, then approve exact revisions. It also explicitly approves initial commit pins for legacy tag entries.
+- `/skillz update` syncs already-approved pins without advancing them. Run `/reload` after installing or updating skills. See [skill management](docs/skill-management.md) for manifest compatibility, limits, and interrupted-install recovery.
 - `/skillz disable <skill_path>` blocks a project-local skill and its supporting files from normal Pi skill-loading workflows for the current project; Tab completion suggests discovered project skill paths. This is workflow enforcement, not an OS security sandbox against arbitrary or obfuscated shell access.
 - `/skillz disable --list` shows globally disabled managed skills and effective disabled skills for the current project.
 - `/skillz session --disable` bypasses all disabled-skill context, command, file, shell, and subagent guards in memory until reload or session replacement and shows `skillz: blocking off` above the editor; `/skillz session --enable` restores them without changing settings.
