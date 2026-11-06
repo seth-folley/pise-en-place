@@ -37,7 +37,7 @@ import {
 	skillBlockingSessionChangedEvent,
 } from "../../src/shared/skill-blocking-session.ts";
 import { askQuestionnaire } from "../../src/shared/interactive-questions.ts";
-import { expandHome, detectProject, type ProjectInfo } from "../../src/shared/project-detection.ts";
+import { expandHome, detectProject, detectProjectAsync, type ProjectInfo } from "../../src/shared/project-detection.ts";
 import { loadPrivateProjectConfig, resolveAdditionalSkills, loadAdditionalSkills, type AdditionalSkillsState } from "../../src/shared/private-project-config.ts";
 
 const commandName = "context";
@@ -386,6 +386,8 @@ function formatConfigSummary(projectId: string, rule: ProjectRule): string {
 
 export default function contextExtension(pi: ExtensionAPI) {
 	let state: ActiveRuleState | undefined;
+	let inputLifetime = new AbortController();
+	pi.on("session_shutdown", () => { inputLifetime.abort(); });
 	let lastLoadedPaths: string[] = [];
 	let ignoredThisSession: string[] = [];
 	let ignoredSkillsThisSession: string[] = [];
@@ -422,6 +424,8 @@ export default function contextExtension(pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
+		inputLifetime.abort();
+		inputLifetime = new AbortController();
 		resetSkillBlockingSession(ctx.sessionManager);
 		refreshState(ctx.cwd);
 		lastLoadedPaths = [];
@@ -440,7 +444,16 @@ export default function contextExtension(pi: ExtensionAPI) {
 		if (isSkillBlockingDisabled(ctx.sessionManager)) return;
 		const match = event.text.match(/^\/skill:([^\s]+)\b/);
 		if (!match) return;
-		const disabled = getDisabledProjectSkills(ctx.cwd);
+		const lifetime = inputLifetime, cwd = ctx.cwd;
+		let project: ProjectInfo;
+		try { project = await detectProjectAsync(cwd, lifetime.signal); }
+		catch {
+			if (!lifetime.signal.aborted) ctx.ui.notify("Skill policy check cancelled or exceeded its limit; retry explicitly.", "error");
+			return { action: "handled" };
+		}
+		if (lifetime.signal.aborted) return { action: "handled" };
+		if (isSkillBlockingDisabled(ctx.sessionManager)) return;
+		const disabled = getDisabledProjectSkills(cwd, undefined, project);
 		if (!disabled.enabled || !disabled.skills.includes(match[1])) return;
 		ctx.ui.notify(`Blocked disabled project skill: ${match[1]}`, "warning");
 		return { action: "handled" };

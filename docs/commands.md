@@ -17,7 +17,7 @@ After changing or installing extensions, run Pi's built-in `/reload` command.
 | [`/team`](#team) | Join and manage an isolated coordination room |
 | [`/todos`](#todos) | Manage the current session's todo list and widget |
 | [`/context`](#context) | Inspect or configure context-file, skill, and private-guidance filtering |
-| [`/pr`](#pr) | Show the GitHub PR for the current branch |
+| [`/pr`](#pr) | Show the current branch's PR or start human-led PR assistance |
 | [`/jira-worktree`](#jira-worktree) | Create and open a Supacode worktree for a Jira item |
 | [`/share-local`](#share-local) | Export the current session to local HTML |
 | [`/md`](#md) | Render a Markdown file in the conversation |
@@ -332,9 +332,22 @@ Project filter rules are written to global `~/.pi/agent/settings.json` under `co
 
 ```text
 /pr
+/pr assist <https://github.com/OWNER/REPO/pull/NUMBER>
+/pr --help
+/pr assist --help
 ```
 
-Uses `git` and authenticated GitHub CLI (`gh`) to find the pull request associated with the current branch, then displays its metadata. It is read-only and requires a Git repository with a GitHub remote.
+Bare `/pr` uses `git` and authenticated GitHub CLI (`gh`) to find the current branch's PR, then displays metadata without starting an agent turn. It requires a Git repository with a GitHub remote; existing non-TUI lookup support is unchanged.
+
+`/pr assist` requires an idle TUI with no pending messages, authenticated `gh`, and the discovered, readable, enabled `pr-assist` skill. Supply exactly one HTTPS GitHub.com PR URL; `/files` or `/commits` suffixes and query/fragment are normalized away. Bare numbers, omitted URLs, Enterprise hosts, and extra arguments are not supported. Help/completion do not collect evidence or start a model turn.
+
+Assist prepares read-only metadata and up to 300 file summaries, records base/head SHAs, and rechecks revisions/count after pagination (retrying once if they move). Patches, source, discussion, and checks are not collected by the helper; the agent reads selected evidence on demand. Partial coverage/body or inventory truncation is labeled. Kickoff evidence is bounded to 64 KiB UTF-8, with body text capped at 12 KiB.
+
+It then expands the skill into one orientation request in the current session/cwd: behavioral summary, reading order, change-specific questions, and evidence limits, followed by a stop for human direction—not an independent review. Suggested comments remain drafts; no PR mutation, tests, code changes, fetch, checkout, or worktree creation is authorized.
+
+Local source is eligible only after repository/revision checks: clean exact head permits observed working-tree reads; dirty/different heads use Git objects; unrelated/missing/uncertain checkouts use remote evidence. Git inspection disables lazy fetching, replacement objects, FSMonitor, and optional locks; unsupported Git inspection falls back remotely. Revalidate local state before later reads.
+
+Preparation has a 45-second overall deadline (15 seconds/8 MiB per subprocess). Reload/session replacement/tree navigation invalidates pending work; there is no idle-preparation Escape UI or automatic retry after cancelling a turn. Native asynchronous send/authentication failures appear through Pi's extension error channel; requesting orientation is not proof it succeeded. Normal session history retains requests/evidence; no new cache, ledger, or report is created. There is no launch flag or headless assistance entry point. See the [manual smoke checklist](pr-assist-implementation-plan.md#7-acceptance-and-validation).
 
 ### `/jira-worktree`
 

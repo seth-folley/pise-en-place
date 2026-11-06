@@ -1,7 +1,7 @@
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { detectProject } from "./project-detection.ts";
+import { detectProject, type ProjectInfo } from "./project-detection.ts";
 
 export const contextFilterChangedEvent = "pise-en-place:context-filter-changed";
 
@@ -77,8 +77,9 @@ export type DisabledProjectSkills = {
 	reason?: string;
 };
 
-export function getDisabledProjectSkills(cwd: string, agentDir = getAgentDir()): DisabledProjectSkills {
-	const project = detectProject(cwd);
+/** Callers with bounded asynchronous detection can supply the same project identity. */
+export function getDisabledProjectSkills(cwd: string, agentDir = getAgentDir(), detectedProject?: ProjectInfo): DisabledProjectSkills {
+	const project = detectedProject ?? detectProject(cwd);
 	if (!project.id) return { enabled: false, skills: [], reason: project.error ?? "project ID unavailable" };
 
 	const config = loadContextFilterConfig(cwd, agentDir);

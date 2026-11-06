@@ -16,7 +16,7 @@ async function setup(response: PrCliResponse = {}) {
 	let tool: ToolDefinition<any, any>;
 	const commands = new Map<string, { handler: (args: string, ctx: ExtensionCommandContext) => Promise<void> }>();
 	const sendMessage = vi.fn(), update = vi.fn();
-	const api: Pick<ExtensionAPI, "registerTool" | "registerCommand" | "sendMessage"> = { registerTool: value => { tool = value; }, registerCommand: (name, command) => { commands.set(name, command); }, sendMessage };
+	const api: Pick<ExtensionAPI, "registerTool" | "registerCommand" | "sendMessage" | "on"> = { on: () => () => {}, registerTool: value => { tool = value; }, registerCommand: (name, command) => { commands.set(name, command); }, sendMessage };
 	currentPr(api as ExtensionAPI);
 	const ctx = { cwd: root } as ExtensionToolContext;
 	return { cli, root, tool: tool!, commands, sendMessage, ctx, update,

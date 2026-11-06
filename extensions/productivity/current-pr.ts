@@ -3,6 +3,7 @@ import { Type, type Static } from "typebox";
 import { PISE_TOOL_NAMESPACE } from "../../src/shared/tool-namespace.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { createPrAssistHandler, prArgumentCompletions } from "./pr-assist/command.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -222,9 +223,12 @@ export default function currentPrExtension(pi: ExtensionAPI) {
 		},
 	});
 
+	const assist = createPrAssistHandler(pi);
 	pi.registerCommand("pr", {
-		description: "Show the GitHub PR associated with the current branch.",
-		handler: async (_args, ctx) => {
+		description: "Show the current branch's GitHub PR, or assist <URL> for human-led PR orientation.",
+		getArgumentCompletions: prArgumentCompletions,
+		handler: async (args, ctx) => {
+			if (await assist(args, ctx)) return;
 			const lookup = await lookupCurrentBranchPr(ctx.cwd, {});
 			pi.sendMessage({
 				customType: "pr",

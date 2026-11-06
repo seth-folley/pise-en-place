@@ -130,6 +130,15 @@ See the complete command reference in [HTML](docs/commands.html) or its agent-fr
 - Durable limits: 100 activations/room/rolling hour with no lifetime thread cap, with batching, pause-on-abort, and conservative uncertain-delivery recovery. No managed spawning or moderator/decision approval tools. Startup flags do not keep print/JSON processes alive; use a terminal or a supervised RPC host for persistent teammates. Requires Node 24.15+ and Pi 0.87.1+ on macOS/Linux; completion handling is tested against Pi 1.2.0.
 - See [setup, commands, privacy, recovery, and live smoke test](docs/agent-coordination.md) and [protocol v1](docs/agent-coordination-protocol.md).
 
+### PR assistance
+
+- `skills/pr-assist/SKILL.md` helps you review a PR: it starts with a behavioral summary, suggested reading order, and change-specific questions—not an independent agent review.
+- Use `/pr assist <https://github.com/OWNER/REPO/pull/NUMBER>` in an idle TUI to prepare evidence and start orientation in the current session/cwd. Requires authenticated `gh` and the available/enabled skill. `/pr --help` and `/pr assist --help` describe usage. Direct `/skill:pr-assist <PR URL>` and ordinary requests still work; follow up with a walkthrough, specific concern, or comment draft. An agent-led review requires an explicit request.
+- Read-only by default: no checkout, fetch, code changes, or test execution without separate authorization. Comments remain drafts; the skill never posts or mutates a PR. It identifies inspected revisions and evidence limitations.
+- Reload Pi with `/reload` after adding or changing the skill. The existing package skill-directory registration includes it automatically.
+- Preparation captures exact base/head revisions and at most 300 file summaries, rechecks revision stability, and labels missing/truncated evidence. It uses remote evidence for unrelated/missing checkouts and Git objects for dirty/different local heads. No automatic fetch, checkout, or worktree creation.
+- Preparation is bounded to 45 seconds and is invalidated by reload/session replacement/tree navigation. Evidence and requests remain in normal session history; no new cache/report is created. There is no launch flag or headless assist entry point. Bare `/pr` remains a display-only current-branch lookup. See [command details](docs/commands.md#pr).
+
 ### Productivity helpers
 
 - `extensions/productivity/current-pr.ts` adds `/pr` and the `get_current_branch_pr` tool for read-only GitHub PR lookup via `gh`, with structured lookup data in codemode and opt-in PR bodies.
