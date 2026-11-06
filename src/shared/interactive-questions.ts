@@ -95,7 +95,7 @@ export async function askMultiSelectQuestion<T>(
         }
 
         function render(width: number) {
-            const safeWidth = Math.max(width, 20);
+            const safeWidth = Math.max(width, 1);
             const option = question.options[selectedIndex];
             const lines: string[] = [];
             const isSelected = multiple ? selectedIndexes.has(selectedIndex) : true;
@@ -106,7 +106,7 @@ export async function askMultiSelectQuestion<T>(
                 wrap: (value: string) => wrapTextWithAnsi(value, safeWidth),
             };
 
-            lines.push(theme.fg("accent", theme.bold(question.title)));
+            lines.push(...wrapTextWithAnsi(theme.fg("accent", theme.bold(question.title)), safeWidth));
             lines.push(theme.fg("dim", question.instructions ?? (multiple ? multiSelectInstructions : singleSelectInstructions)));
             lines.push("");
 
@@ -344,10 +344,10 @@ export async function askQuestionnaire<T>(
         }
 
         function render(width: number) {
-            const safeWidth = Math.max(width, 20);
+            const safeWidth = Math.max(width, 1);
             const lines: string[] = [];
 
-            lines.push(theme.fg("accent", theme.bold(questionnaire.title)));
+            lines.push(...wrapTextWithAnsi(theme.fg("accent", theme.bold(questionnaire.title)), safeWidth));
             lines.push(theme.fg("dim", questionnaire.instructions ?? questionnaireInstructions));
             lines.push("");
             lines.push(...renderTabs(safeWidth));
@@ -370,7 +370,7 @@ export async function askQuestionnaire<T>(
 
             const question = currentQuestion();
             const selected = currentSelections();
-            lines.push(theme.fg("accent", theme.bold(question.question)));
+            lines.push(...wrapTextWithAnsi(theme.fg("accent", theme.bold(question.question)), safeWidth));
             lines.push("");
 
             question.options.forEach((option, index) => {
@@ -399,7 +399,7 @@ export async function askQuestionnaire<T>(
             if (inputMode && inputQuestionId === question.id) {
                 lines.push("");
                 lines.push(theme.fg("muted", "Your answer:"));
-                for (const line of editor.render(safeWidth - 2)) {
+                for (const line of editor.render(Math.max(1, safeWidth - 2))) {
                     lines.push(` ${line}`);
                 }
                 lines.push(theme.fg("dim", "Enter to save • Esc to cancel typing"));
