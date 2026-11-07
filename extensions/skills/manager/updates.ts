@@ -1,3 +1,4 @@
+import { requireSkillEntry } from "./discovery.ts";
 import { readSnapshot } from "./manifest.ts";
 import { clean, git, githubJSON, githubRepository, latestRelease, resolveRemote, withRepository, type FetchJSON } from "./source.ts";
 import { commitPattern, versionPattern, type Candidate, type CheckResult, type ManagedSkill, type Review } from "./types.ts";
@@ -61,6 +62,7 @@ export async function checkUpdates(manifestPath: string, request: FetchJSON = gi
 
 export async function reviewCandidate(candidate: Candidate): Promise<Review> {
 	return withRepository(candidate.next.source, installedCommit(candidate.next), async (repository) => {
+		requireSkillEntry(await repository.entries(), candidate.next);
 		const warnings = [...candidate.warnings];
 		const currentRef = commitPattern.test(installedCommit(candidate.skill)) ? installedCommit(candidate.skill) : `refs/tags/${candidate.skill.ref}`;
 		let current: string;

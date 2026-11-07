@@ -80,11 +80,20 @@ async function postProcess(payload: string, skill: ManagedSkill): Promise<void> 
 	}
 }
 
+export function requireSkillEntry(entries: TreeEntry[], skill: ManagedSkill): void {
+	const path = posix.join(skill.skillPath ?? ".", "SKILL.md");
+	const entry = entries.find((entry) => entry.path === path);
+	if (!entry || entry.type !== "blob" || !["100644", "100755"].includes(entry.mode)) {
+		throw new Error(`No regular SKILL.md for ${skill.name} at ${clean(path)} in the candidate revision. Check skillPath in the skills manifest.`);
+	}
+}
+
 export async function stageSkill(repository: Repository, skill: ManagedSkill, stagingRoot: string): Promise<InstallItem> {
 	validateSkill(skill);
 	const root = posix.normalize(skill.skillPath ?? ".");
 	const prefix = root === "." ? "" : `${root}/`;
 	const entries = await repository.entries();
+	requireSkillEntry(entries, skill);
 	const selected: Array<{ entry: TreeEntry; path: string }> = [];
 	for (const entry of entries) {
 		if (!entry.path.startsWith(prefix)) continue;

@@ -239,6 +239,43 @@ describe("update checks and immutable sync", () => {
 		const review = await reviewCandidate(result.updates[0]);
 		expect(review.commits).toContain("Updated resource"); expect(review.files).toContain("help.md");
 	});
+	it.each(["stale", "removed"])("rejects a %s skill path before presenting review or requesting approval", async (scenario) => {
+		const f = await fixture();
+		const initial = await manifest(f.paths, [f.skill]);
+		await commitInstall(f.paths, initial, [await staged(f)], false);
+		if (scenario === "removed") await rm(join(f.repo, f.skill.skillPath!), { recursive: true });
+		await put(f.repo, "README.md", "Repository update\n");
+		run(f.repo, "add", "."); run(f.repo, "commit", "-qm", "Update source");
+		const skillPath = scenario === "stale" ? "example" : f.skill.skillPath!;
+		const snapshot = await manifest(f.paths, [{ ...f.skill, skillPath }]);
+		const context = ui(["first"]);
+		const showReview = vi.fn();
+		await expect(interactiveUpdate(context, f.paths, undefined, showReview)).rejects.toThrow(`${skillPath}/SKILL.md`);
+		expect(context.previews).toEqual([]);
+		expect(showReview).not.toHaveBeenCalled();
+		expect((await readSnapshot(f.paths.manifestPath)).raw).toBe(snapshot.raw);
+		expect(await readFile(join(f.paths.skillsDirectory, "example/resources/help.md"), "utf8")).toContain("Original");
+	});
+	it("reports an unchanged skill only when its entry exists in the candidate", async () => {
+		const f = await fixture(); await manifest(f.paths, [f.skill]);
+		await put(f.repo, "README.md", "Unrelated change\n");
+		run(f.repo, "add", "."); run(f.repo, "commit", "-qm", "Update readme");
+		const candidate = (await checkUpdates(f.paths.manifestPath)).updates[0];
+		expect((await reviewCandidate(candidate)).files).toBe("No changes within this skill directory.");
+	});
+	it("reviews and installs a legacy update after its stale source path is corrected", async () => {
+		const f = await fixture(); run(f.repo, "tag", "1.0.0");
+		const second = await advance(f.repo); run(f.repo, "tag", "1.1.0");
+		const { tracking: _tracking, ...legacy } = f.skill;
+		await manifest(f.paths, [{ ...legacy, ref: "1.0.0", skillPath: "example" }]);
+		const corrected = await manifest(f.paths, [{ ...legacy, ref: "1.0.0" }]);
+		const candidate = (await checkUpdates(f.paths.manifestPath)).updates[0];
+		expect((await reviewCandidate(candidate)).files).toContain("help.md");
+		expect((await readSnapshot(f.paths.manifestPath)).raw).toBe(corrected.raw);
+		expect(await interactiveUpdate(ui(["first"]), f.paths)).toContain("Installed 1");
+		expect((await readSnapshot(f.paths.manifestPath)).manifest.skills[0]).toMatchObject({ ref: "1.1.0", approvedCommit: second, skillPath: f.skill.skillPath });
+		expect(await readFile(join(f.paths.skillsDirectory, "example/resources/help.md"), "utf8")).toBe("Updated resource");
+	});
 	it("installs the candidate reviewed even when upstream advances again", async () => {
 		const f = await fixture(); const snapshot = await manifest(f.paths, [f.skill]); await commitInstall(f.paths, snapshot, [await staged(f)], false);
 		const second = await advance(f.repo, "Reviewed version");

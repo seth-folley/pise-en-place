@@ -41,7 +41,7 @@ The placeholder must be replaced with an actual full SHA in a real manifest. For
 - `/skillz update` reinstalls approved commits. It does not fetch a new version as permission to install it. `--respect-interval` honors the existing `.last-update` stamp.
 - If upstream advances during approval, the reviewed commit is installed, not the new tip.
 - Missing releases or branches produce failures; tracking policies are not silently switched.
-- Branch checks notify on repository commit changes, including changes outside the selected skill. Review identifies when the skill directory is unchanged.
+- Branch checks notify on repository commit changes, including changes outside the selected skill. Review identifies when the skill directory is unchanged. Before showing review or requesting approval, it verifies that the candidate contains a regular `SKILL.md` at the configured `skillPath`; a missing path fails rather than being reported as unchanged. Paths are repository-relative (for example, `skills/example`, not the installed directory name). Correct stale paths in the manifest and retry; review does not silently relocate skills.
 
 For advanced manual configuration, a full-SHA `ref` with no `tracking` is a fixed pin. Editing a policy is currently a manual manifest operation, not a setup question or new command.
 
