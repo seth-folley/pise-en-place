@@ -155,6 +155,12 @@ See the complete command reference in [HTML](docs/commands.html) or its agent-fr
 - `extensions/productivity/cut-input.ts` adds `ctrl+shift+x` to cut the current input and `alt+/` to copy it (when present) and begin a slash command.
 - `extensions/productivity/roadmap-writer.ts` adds `/roadmap <request>` to update `ROADMAP.md` through an isolated Pi process. It checks structured completion and before/after file bytes; changed-but-unconfirmed work gets a review warning, never an automatic task rerun or rollback.
 
+### Supacode workflow skill
+
+- `skills/supacode-workflow/SKILL.md` supplements the upstream `supacode-cli` skill with pane-placement guidance: **right → `-d h`**, **below → `-d v`**. It also covers explicit resource targeting and distinguishes successful pane creation from verified placement/application startup.
+- Use `/skill:supacode-workflow <request>` or ask naturally to open a pane. The existing package skill-directory registration includes it; use `/reload` after adding or changing it. Supacode CLI access is required; install the upstream `supacode-cli` skill separately for its full command reference. If that skill is unavailable, the companion directs agents to inspect CLI help.
+- To share just this guidance, copy the entire `skills/supacode-workflow/` directory into a supported skills location, such as `~/.pi/agent/skills/`. No machine-specific paths or upstream skill edits are required. These instructions do not add a runtime extension or open panes automatically.
+
 ### Hunk helpers (separate CLI)
 
 - `extensions/hunk/collapse-files.ts` adds **Z** (Shift+Z) and **Extensions → Toggle file collapse** to Hunk 0.23.0. Collapsed files keep their header/sidebar entry and show a compact summary; expanding restores raw diff. Visible inline notes can require raw rendering.
