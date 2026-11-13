@@ -32,6 +32,11 @@ function harness() {
         registerShortcut: () => {},
         appendEntry: (customType: string, data: any) => { entries.push({ customType, data }); },
     } as any);
+    // Dialog/queue tests explicitly opt into safety via the saved branch mode.
+    handlers.session_start({}, {
+        ...ctx,
+        sessionManager: { ...ctx.sessionManager, getBranch: () => [{ type: "custom", customType: "pise-en-place:safety-mode", data: { version: 1, promptsEnabled: true } }] },
+    });
     return { handlers, commands, ctx, select, confirm, entries };
 }
 

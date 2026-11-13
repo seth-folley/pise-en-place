@@ -685,7 +685,7 @@ export default function (pi: ExtensionAPI) {
     let startupHandled = false;
     const explanationRequests = new Map<string, ExplanationRequest>();
     const pendingExplanationCommandKeys = new Set<string>();
-    let promptsEnabled = true;
+    let promptsEnabled = false;
     let sessionId: string | undefined;
     const publishMode = () => {
         if (sessionId === undefined) return;
@@ -716,7 +716,7 @@ export default function (pi: ExtensionAPI) {
 
     function restoreMode(ctx: ExtensionContext): void {
         sessionId = ctx.sessionManager.getSessionId();
-        promptsEnabled = true;
+        promptsEnabled = false;
         for (const entry of ctx.sessionManager.getBranch()) {
             if (entry.type === "custom" && entry.customType === safetyModeEntryType) {
                 const data = entry.data as { version?: unknown; promptsEnabled?: unknown } | undefined;

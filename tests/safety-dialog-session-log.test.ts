@@ -15,6 +15,12 @@ describe("safety dialog session logging", () => {
             appendEntry: (type: string, data: unknown) => { entries.push({ type, data }); },
         } as any);
 
+        await handlers.session_start({}, {
+            sessionManager: {
+                getSessionId: () => "one",
+                getBranch: () => [{ type: "custom", customType: "pise-en-place:safety-mode", data: { version: 1, promptsEnabled: true } }],
+            },
+        });
         const result = await handlers.tool_call(
             { toolName: "bash", input: { command: "rm generated/output" } },
             { hasUI: true, ui: { select: async () => "Block" } },
@@ -44,6 +50,12 @@ describe("safety dialog session logging", () => {
             appendEntry: (type: string, data: unknown) => { entries.push({ type, data }); },
         } as any);
 
+        await handlers.session_start({}, {
+            sessionManager: {
+                getSessionId: () => "one",
+                getBranch: () => [{ type: "custom", customType: "pise-en-place:safety-mode", data: { version: 1, promptsEnabled: true } }],
+            },
+        });
         await handlers.tool_call(
             { toolName: "write", input: { path: "/etc/example.conf" } },
             { hasUI: true, ui: { confirm: async () => true } },

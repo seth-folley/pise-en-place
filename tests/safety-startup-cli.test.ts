@@ -47,15 +47,22 @@ it.each(["off", "on"])("real Pi CLI applies --safety %s without confirmation or 
     expect(await s.client.newSession()).toEqual({ cancelled: false });
     s.events.length = 0;
     expect(await s.client.prompt("/safety")).toBe("handled");
-    expectMode(s.events, true); // Retained CLI arguments do not disable a replacement session.
+    expectMode(s.events, false); // Retained CLI arguments do not override the new default.
 }, 30_000);
 
-it("real Pi CLI reports invalid safety startup mode and leaves fresh safety on", async () => {
+it("real Pi CLI reports invalid safety startup mode and leaves fresh safety off", async () => {
     const s = await launch(["--safety=invalid"]);
     expect(s.events).toEqual(expect.arrayContaining([expect.objectContaining({ type: "extension_error", error: expect.stringContaining("Usage: --safety on|off") })]));
     s.events.length = 0;
     expect(await s.client.prompt("/safety")).toBe("handled");
-    expectMode(s.events, true);
+    expectMode(s.events, false);
+}, 30_000);
+
+it("real Pi CLI defaults safety off without a flag or model calls", async () => {
+    const s = await launch([]);
+    expect(await s.client.prompt("/safety")).toBe("handled");
+    expectMode(s.events, false);
+    expect((await s.client.getState()).messageCount).toBe(0);
 }, 30_000);
 
 it("real Pi CLI rejects a missing --safety value before starting RPC", async () => {
