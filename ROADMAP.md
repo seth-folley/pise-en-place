@@ -79,6 +79,10 @@ A lightweight place to track what has been added, what is next, and longer-term 
 
 ## Ideas
 
+### Hunk review helpers
+
+- **Copy comment report** — Future Hunk extension under `extensions/hunk/` that adds **Copy comment report** to Hunk's Extensions menu, with no default keyboard shortcut. Copy Markdown containing all saved comments and replies, grouped by file and line, preserving authors and thread structure. Include old/new-side references and label stale/orphaned notes; exclude unsaved drafts. Clipboard only: no generated report file. Use `ctx.review.snapshot()` rather than guessing which comment is focused: Hunk 0.24.1 tracks the active note internally but does not expose it or an inline note-action registration hook to extensions. Recheck these API limitations before implementation. Proposal only; not implemented. Originating Pi session: `01a1c8cb-cc06-73dd-a77d-1f0c6900b2a8`.
+
 ### Project documentation and upkeep
 
 - **Configuration file** — Add shared configuration for enabled features, thresholds, and UI preferences.

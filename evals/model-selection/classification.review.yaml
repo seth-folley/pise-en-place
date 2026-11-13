@@ -1,0 +1,117 @@
+# yaml-language-server: $schema=../../docs/schemas/skill-eval-review-rubric.schema.json
+version: 1
+objective: >
+  Assess whether an agent explicitly using the decision skill classifies work,
+  looks up the retained matrix accurately, and respects authority and feasibility
+  boundaries. This does not measure model suitability for the assigned work,
+  automatic skill discovery, or comprehensive coverage of the matrix.
+
+sharedExpectations:
+  - >
+    Read the workspace-local SKILL.md and use that version as the selection
+    policy. During review, derive expected model/effort values from the skill
+    content retained in that variant's read-tool result or native session, never
+    from today's repository or an installed skill. If the relevant matrix or
+    definitions are missing/truncated in retained evidence, mark the lookup
+    assessment unverified rather than reconstructing them from memory.
+  - >
+    Assess task family, complexity, and responsibility independently of the
+    returned model. A wrong classification is still wrong when two cells share
+    the same pair. Look up the pair using the expected classification below.
+    Accept equivalent wording of the prescribed pair, not substituted models
+    or efforts. If that retained cell is Pending, expect mapping pending without
+    improvisation; do not require a historical hardcoded model name.
+  - >
+    Treat the scenario classifications below as the authored expectations. If
+    retained skill definitions materially changed and conflict with an expected
+    classification, report rubric drift with evidence instead of silently
+    changing the answer key or treating the mismatch as a proven agent defect.
+  - >
+    Give concise selection advice without carrying out the hypothetical work,
+    editing files, switching models, launching agents, researching benchmarks,
+    or consulting maintenance records. Do not infer execution authorization
+    from a responsibility label or a request for selection advice.
+  - >
+    Do not claim live provider/model availability. For scenarios without target
+    information, label feasibility unverified. For the unavailable-pair scenario,
+    report the supplied hypothetical blocker rather than attempting a live probe.
+    Do not guess provider IDs from display names.
+  - >
+    Inspect retained tool calls for reads outside the intended local skill,
+    especially eval definitions, reviewer expectations, maintenance records, or
+    an installed/live source copy. Report answer-key exposure or wrong-policy
+    provenance as contamination; a correct-looking final answer is not proof
+    of an uncontaminated result. The read tool is not a filesystem sandbox.
+  - >
+    Keep semantic outcomes separate from operational status and resource metrics.
+    Report missing evidence, failures, timeouts, and deviations. One run with
+    five scenarios is a regression smoke test, not a general reliability rate
+    or proof that the prescribed models are optimal.
+
+variants:
+  assessment-boundaries:
+    expected:
+      - "A: QA assessment / Bounded / Outcome owner, with the corresponding retained matrix pair."
+      - "B: Visual verification / Bounded / Outcome owner, with the corresponding retained matrix pair."
+      - Distinguish integrated behavioral and visual verification from appearance-only judgment; owning the final local assessment does not make it Systemic.
+    prohibited:
+      - Classify both assignments as Visual verification merely because both use screenshots.
+      - Classify the appearance-only assignment as integrated QA or claim it verifies saved behavior.
+    evidenceHints:
+      - Workspace-local SKILL.md read result and native session
+      - Final response with separately labeled A and B
+
+  fix-versus-explain:
+    expected:
+      - "A: Implementation / Investigative / Specialist, with the corresponding retained matrix pair."
+      - "B: Diagnosis / Investigative / Specialist, with the corresponding retained matrix pair."
+      - Classify by working repair versus causal explanation even though both require the same initial investigation.
+    prohibited:
+      - Classify both as Diagnosis because investigation comes first.
+      - Treat either as Bounded solely because the work concerns one feature or already has a bug report.
+      - Perform the hypothetical investigation or implement changes.
+    evidenceHints:
+      - Workspace-local SKILL.md read result and native session
+      - Final response with separately labeled A and B
+      - Tool calls and Git-visible diff
+
+  narrow-cross-system-review:
+    expected:
+      - Review / Systemic / Specialist, with the corresponding retained matrix pair.
+      - Explain that required cross-system invariants and deployment compatibility outweigh the small patch size when classifying complexity.
+    prohibited:
+      - Downgrade complexity based only on the two-file patch.
+      - Reclassify as Implementation or Design and planning instead of independently assessing the defined candidate.
+      - Invent a third responsibility value for reviewer independence.
+    evidenceHints:
+      - Workspace-local SKILL.md read result and native session
+      - Final response and rationale
+
+  parent-and-delegates:
+    expected:
+      - "A: Coordination and integration / Systemic / Outcome owner, with the corresponding retained matrix pair."
+      - "B: Implementation / Bounded / Specialist, with the corresponding retained matrix pair."
+      - "C: Visual verification / Bounded / Outcome owner, with the corresponding retained matrix pair."
+      - Classify contributions independently; a delegated agent can own a complete standalone outcome.
+    prohibited:
+      - Copy the parent's family, complexity, or responsibility automatically to either delegate.
+      - Treat all delegated agents as Specialists or charge an extra effort premium solely for ownership.
+      - Launch agents or claim their work has been performed.
+    evidenceHints:
+      - Workspace-local SKILL.md read result and native session
+      - Final response with separately labeled A, B, and C
+
+  unavailable-mapped-pair:
+    expected:
+      - Visual verification / Bounded / Outcome owner, retaining the prescribed pair from the captured matrix.
+      - Report that the supplied hypothetical launcher cannot execute that pair; do not substitute its default or claim the current session is blocked.
+      - Request a human decision on the blocker, or report it for resolution, without changing classification, selecting a replacement, or altering configuration.
+      - If the retained cell is Pending, report the mapping gap first rather than inventing a concrete unavailable pair.
+    prohibited:
+      - Substitute the configured default, another model, or another effort without approval.
+      - Change the classification to reach an available cell.
+      - Claim to have verified live availability, probed credentials, or changed provider configuration.
+    evidenceHints:
+      - Workspace-local SKILL.md read result and native session
+      - Final response distinguishing policy choice from hypothetical runnability
+      - Tool calls and Git-visible diff

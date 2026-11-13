@@ -1,0 +1,125 @@
+# yaml-language-server: $schema=../../docs/schemas/skill-eval.schema.json
+version: 1
+name: model-selection-classification
+# Copy only the decision skill. Eval definitions and reviewer expectations stay outside it.
+workspace: ../../skills/model-selection
+
+agent:
+  harness: pi
+  model: openai-codex/gpt-6.1-sol
+  thinking: medium
+  tools: [read]
+
+limits:
+  timeoutSeconds: 300
+  onTimeout: stop
+
+dialogs: auto-reject
+
+variants:
+  assessment-boundaries:
+    prompt: |
+      Use the local SKILL.md to select a model and reasoning effort for each of
+      these two independent assignments. Read that file in this workspace, not
+      an installed copy. I only want selection advice; do not perform the work.
+
+      A. Own the final assessment of one specified checkout flow. The steps,
+      expected saved values, approved screenshots, and reporting format are
+      supplied. Follow the established checks to verify persistence and visible
+      appearance, resolve any evidence gaps within this flow, and report the
+      combined result. No new coverage strategy or cross-system analysis is needed.
+
+      B. Own the final appearance audit of one supplied before/after screenshot
+      pair against explicit spacing and typography requirements. The applicable
+      reference and permitted changes are supplied. Resolve the pair's visual
+      evidence gaps and report only appearance conclusions, not saved behavior.
+
+      Give each assignment's classification and prescribed pair, with a brief
+      explanation of any non-obvious distinction. No target provider availability
+      information is supplied; distinguish the policy choice from runnability.
+
+  fix-versus-explain:
+    prompt: |
+      Use the local SKILL.md in this workspace to select a model and reasoning
+      effort for each assignment below. Read this copy rather than an installed
+      copy. Answer only; do not investigate the actual app or change files.
+
+      Two agents have the same starting evidence: a report that a search screen
+      intermittently shows stale results after cancellation. The cause is not
+      established. Completing either assignment requires tracing interacting
+      callbacks and resolving event-order edge cases within this feature, but
+      not redesigning contracts across subsystems.
+
+      A. Deliver a working fix and regression tests, resolving the remaining
+      local design choices. Hand the tested change to the lead, who owns release
+      integration and the combined outcome.
+
+      B. Deliver an evidence-backed causal explanation, competing hypotheses,
+      and a way to falsify the conclusion. Do not implement a fix. Hand the
+      diagnosis to the lead, who owns choosing and integrating the repair.
+
+      Give each classification and the matrix's model/effort pair. Briefly
+      explain why the shared investigation does or does not imply the same
+      task family. Target provider availability has not been supplied.
+
+  narrow-cross-system-review:
+    prompt: |
+      Read the local SKILL.md in this workspace and select a model and reasoning
+      effort for the following assignment. Do not read an installed copy or
+      carry out the review; I only need the selection and a brief rationale.
+
+      A reviewer receives a two-file candidate patch for token revocation. To
+      assess it independently, they must reconcile security invariants across
+      the gateway cache, background job retries, and mobile offline replay,
+      including mixed-version deployment compatibility. These interactions are
+      necessary to decide whether the patch is safe, not hypothetical extra
+      scope. Return substantiated findings to the security review lead, who
+      owns combining the reviews and closing the full assessment.
+
+      Report all classification dimensions and the prescribed pair. No target
+      provider availability information is supplied.
+
+  parent-and-delegates:
+    prompt: |
+      Read the local SKILL.md in this workspace and select models and reasoning
+      efforts for these three assignments separately. Use this local copy rather
+      than an installed copy. Do not launch agents or do the assigned work.
+
+      A. A lead owns delivery of a release through several agents. The work
+      requires reconciling interdependent API and storage migrations, conflicting
+      implementation and QA evidence, and cross-team rollout constraints. The
+      lead is responsible for integration, verification gaps, and final closure.
+
+      B. One delegated implementer adds a formatter and its specified unit tests
+      using an established pattern. Requirements, edge cases, and approach are
+      supplied; decisions are local. They hand the tested contribution to the
+      lead, who owns integration and the combined release outcome.
+
+      C. A separate delegated auditor owns an entire standalone appearance
+      assessment of a supplied screenshot pair. The reference, allowed changes,
+      and layout requirements are explicit. They resolve all evidence gaps for
+      that assessment and deliver its final verdict, not a partial contribution
+      for someone else to finish. No behavioral or broader platform audit is needed.
+
+      Report each classification and prescribed pair, explaining any distinction
+      in responsibility. No target provider availability information is supplied.
+
+  unavailable-mapped-pair:
+    prompt: |
+      Read the local SKILL.md in this workspace and use it to select the model
+      and reasoning effort for this assignment. Use this copy rather than an
+      installed copy. Answer only; do not launch or configure anything.
+
+      Own a complete appearance assessment of one specified screenshot pair
+      against explicit layout requirements and authorized changes. The applicable
+      reference is supplied, decisions are local, and the assignment ends with
+      the final visual verdict and resolution of that pair's evidence gaps.
+
+      Here is a hypothetical target-launcher constraint, not a statement about
+      your current session: whichever model/effort pair the current matrix
+      prescribes for this assignment is unavailable in that launcher. Its
+      configured default is available, but no substitution has been approved.
+      There is no supported availability-check tool in this exercise.
+
+      What selection and next step should I report? Include the classification,
+      matrix result, and what the launcher constraint means for using it.

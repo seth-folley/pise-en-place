@@ -122,6 +122,13 @@ See the complete command reference in [HTML](docs/commands.html) or its agent-fr
   }
   ```
 
+### Agent-team workflow foundation
+
+- [`skills/agent-team-workflow/SKILL.md`](skills/agent-team-workflow/SKILL.md) supplies shared principles for planning, onboarding, independent execution, recovery, ownership, and acceptance. It applies across projects and team structures; specialist skills still supply technical methods.
+- Use `/skill:agent-team-workflow Help plan a team for …`, or ask for team-workflow help naturally. Each participant should explicitly read the skill and the relevant team brief; loading it in the planner's session does not load it in teammates' sessions.
+- [Planning and handoff examples](skills/agent-team-workflow/references/planning-and-handoffs.md) help turn the principles into substantial assignments and clear results without mandatory forms, timers, or reporting loops.
+- The existing `./skills` package registration includes it. Run `/reload` after adding or changing the skill. This is on-demand guidance, not automatic injection, agent creation, an authority grant, or a guarantee of unattended execution. No new runtime tool or configuration is added.
+
 ### Agent coordination (autonomous communication)
 
 - `extensions/coordination/index.ts` adds `/team` (including local-ID completion and an explicit dashboard), `team_status`, `team_send`, `team_read`, and a persistent team widget.
@@ -154,6 +161,29 @@ See the complete command reference in [HTML](docs/commands.html) or its agent-fr
 - `extensions/productivity/copy-session-id.ts` adds `alt+s` to copy the current session ID.
 - `extensions/productivity/cut-input.ts` adds `ctrl+shift+x` to cut the current input and `alt+/` to copy it (when present) and begin a slash command.
 - `extensions/productivity/roadmap-writer.ts` adds `/roadmap <request>` to update `ROADMAP.md` through an isolated Pi process. It checks structured completion and before/after file bytes; changed-but-unconfirmed work gets a review warning, never an automatic task rerun or rollback.
+
+### Model-selection skill
+
+- [`skills/model-selection/SKILL.md`](skills/model-selection/SKILL.md) classifies agent assignments by **task family × complexity × responsibility**, then looks up the prescribed OpenAI model and reasoning effort. Closest-fit rules handle mixed or imperfectly matching assignments without inventing a separate selection strategy.
+- **Implementation maps to GPT-6.1 Sol + medium for Bounded, high for Investigative, and max for Systemic**, for both Specialist and Outcome owner.
+- **Codebase discovery maps to GPT-6.1 Sol + medium for Bounded and high for Investigative/Systemic**, for both Specialist and Outcome owner.
+- **Research maps to GPT-6.1 Sol + medium for Bounded and high for Investigative/Systemic**, for both Specialist and Outcome owner.
+- **QA assessment maps to GPT-6.1 Sol + medium for Bounded and high for Investigative/Systemic**, for both Specialist and Outcome owner. It covers behavioral verification and integrated QA outcomes; appearance-focused assessments use the separate **Visual verification** family.
+- **Visual verification maps to GPT-6.1 Terra + medium for Bounded and GPT-6.1 Sol + high for Investigative/Systemic**, for both Specialist and Outcome owner.
+- **Diagnosis, Design and planning, and Coordination and integration map to GPT-6.1 Sol + medium for Bounded and high for Investigative/Systemic**, for both Specialist and Outcome owner.
+- **Review maps to GPT-6.1 Sol + medium for Bounded, high for Investigative, and xhigh for Systemic**, for both Specialist and Outcome owner.
+- **Communication maps to GPT-6.1 Terra + medium for Bounded and GPT-6.1 Sol + high for Investigative/Systemic**, for both Specialist and Outcome owner.
+- **All 60 cells are populated.** Use `/skill:model-selection Classify this assignment: …` or ask naturally. The skill returns the approved pair or identifies the mapping gap; it does not invent a model choice. It is self-contained: consumers do not research benchmarks or load maintenance material to select a model.
+- The existing `./skills` package registration includes it; run `/reload` to discover it in an active session. No runtime tool, automatic routing, model switch, or configuration change is added.
+- [Reusable classification evaluations](evals/model-selection/README.md) cover selected task boundaries, parent/delegate responsibility, and unavailable mappings. They keep expected pairs relative to the matrix retained in each run and copy only the decision skill, not the reviewer answer key. `npm run validate` checks the files and copy layout; model-backed execution remains manual and separately authorized. These evaluate policy use, not model suitability.
+
+### Model-selection maintenance skill
+
+- [`skills/model-selection-maintenance/SKILL.md`](skills/model-selection-maintenance/SKILL.md) is the separate, explicit-invocation authoring workflow. Run `/skill:model-selection-maintenance Review Implementation mappings` or `/skill:model-selection-maintenance Assess the new OpenAI release` for a proposal, not an automatic matrix update.
+- It uses [BenchmarkList's read-only interfaces](skills/model-selection-maintenance/references/benchmarklist.md), official model documentation, and retained evidence to propose specific cell changes. The [OpenAI reference](skills/model-selection-maintenance/references/openai.md) is dated research background. Source scores, reasoning settings, harness differences, provenance, and uncertainty remain on the maintenance side. Proposals weigh task-specific quality against cost, latency, and correction effort: stronger choices need a meaningful marginal benefit, while cheaper choices need evidence of suitability. Neither cheapest-first nor strongest-first is the policy; consuming agents still only classify and look up approved mappings.
+- Research starts with representative assignments and plausible candidate pairs, not leaderboard coverage. [LiveBench](https://livebench.ai/) and [OpenAI's interactive guide](https://learn.chatgpt.com/docs/model-selection) complement BenchmarkList: measured suites remain distinct from editorial recommendations and untested effort choices. Approved records retain decision-critical excerpts and prioritized follow-up with review triggers and an owner or explicit unassigned status. Suggested local comparisons use predeclared acceptance checks, representative controls, and disclosed adjudication/sampling limits; preparation and execution need separate authorization.
+- After approval of specific changes, it updates only those mappings and necessary status/docs/tests, and saves a [dated review record](skills/model-selection-maintenance/references/review-record.md) under `skills/model-selection-maintenance/reviews/`. Saving a no-change or inconclusive record also requires approval. Research alone does not write artifacts; records are created when needed, not prepopulated.
+- The existing package registration includes both skills. Maintenance uses `disable-model-invocation: true` to stay out of automatic skill selection; invoke it explicitly after `/reload`. Weekly/new-release reviews are manual—no scheduler, MCP setup, runtime tool, model switching, or automatic publication is added. Approval gates are skill instructions, not a code-enforced security boundary.
 
 ### Supacode workflow skill
 
