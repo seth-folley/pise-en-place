@@ -95,7 +95,7 @@ For optional editor validation of `.pi/usage.json`, use `docs/schemas/usage.sche
 
 ## OpenAI Codex subscription limits
 
-When Pi has an `openai-codex` OAuth login, the usage extension can fetch the account's current subscription limits on demand:
+When Pi has an `openai-codex` OAuth login, the usage extension can fetch the account's current subscription limits on demand. If usage cannot be fetched—for example, with the newer **OpenAI → Sign in with ChatGPT** login (`openai`), an API key, or a failed request—the command includes a link to [ChatGPT usage settings](https://chatgpt.com/settings/usage). It does not recommend switching login methods or open a browser automatically. Authentication and request errors retain their failure details, and the link is also included in the `--json` error output. Local token accounting remains available but cannot determine account-wide remaining quota.
 
 ```text
 /usage openai

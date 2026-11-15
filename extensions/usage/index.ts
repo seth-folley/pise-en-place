@@ -1296,9 +1296,18 @@ export default function (pi: ExtensionAPI) {
 		codexLimitsAbort = controller;
 		const task = (async (): Promise<CodexRefreshOutcome> => {
 			try {
-				const accessToken = await ctx.modelRegistry.getApiKeyForProvider("openai-codex");
+				// Resolve auth directly: getApiKeyForProvider hides refresh/resolution failures.
+				const codexAuth = await ctx.modelRegistry.getProviderAuth("openai-codex");
 				if (controller.signal.aborted || generation !== codexLimitsGeneration) return { ok: false, error: "OpenAI usage request was cancelled" };
-				if (!accessToken) throw new Error("Sign in to the openai-codex provider first");
+				const accessToken = codexAuth?.auth.apiKey;
+				if (!accessToken) {
+					const openaiAuth = await ctx.modelRegistry.getProviderAuth("openai");
+					if (controller.signal.aborted || generation !== codexLimitsGeneration) return { ok: false, error: "OpenAI usage request was cancelled" };
+					if (openaiAuth?.source === "OAuth") {
+						throw new Error("Your OpenAI ChatGPT login is connected, but subscription usage cannot be fetched with this login.");
+					}
+					throw new Error("Subscription usage cannot be fetched with the available OpenAI credentials.");
+				}
 				const limits = await fetchCodexUsageLimits(accessToken, { signal: controller.signal });
 				if (controller.signal.aborted || generation !== codexLimitsGeneration) return { ok: false, error: "OpenAI usage request was cancelled" };
 				return { ok: true, limits };
@@ -1329,7 +1338,7 @@ export default function (pi: ExtensionAPI) {
 		const outcome = await refreshCodexLimits(ctx);
 		if (generation !== codexLimitsGeneration) return true;
 		if (!outcome.ok) {
-			const error = outcome.error ?? "OpenAI Codex subscription limits are unavailable";
+			const error = `${outcome.error ?? "OpenAI subscription usage is unavailable"}\nView OpenAI usage: https://chatgpt.com/settings/usage`;
 			await notifyOutput(ctx, json ? JSON.stringify({ ok: false, error }, null, 2) : error, json);
 			return true;
 		}

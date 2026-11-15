@@ -81,6 +81,58 @@ describe("Codex usage limits", () => {
 		expect(fetcher).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		["new OpenAI OAuth login", async (provider: string) => provider === "openai" ? { auth: { apiKey: "new-token" }, source: "OAuth" } : undefined, "https://chatgpt.com/settings/usage"],
+		["no login", async () => undefined, "cannot be fetched with the available OpenAI credentials"],
+		["API key only", async (provider: string) => provider === "openai" ? { auth: { apiKey: "api-key" }, source: "OPENAI_API_KEY" } : undefined, "cannot be fetched with the available OpenAI credentials"],
+		["auth resolution failure", async () => { throw new Error("OAuth refresh failed for openai-codex"); }, "OAuth refresh failed for openai-codex"],
+	])("explains %s without making a usage request", async (_name, getProviderAuth, expected) => {
+		let handler: any;
+		usageExtension({
+			on: () => {},
+			registerCommand: (_name: string, command: any) => { handler = command.handler; },
+			appendEntry: () => {},
+		} as any);
+		const notify = vi.fn();
+		const fetcher = vi.spyOn(globalThis, "fetch");
+		try {
+			await handler("openai --json", { modelRegistry: { getProviderAuth }, ui: { notify } });
+			const result = JSON.parse(notify.mock.calls.at(-1)![0]);
+			expect(result.ok).toBe(false);
+			expect(result.error).toContain(expected);
+			expect(result.error).toContain("https://chatgpt.com/settings/usage");
+			expect(result.error).not.toContain("/login");
+			if (_name === "new OpenAI OAuth login") expect(result.error).toContain("login is connected");
+			expect(fetcher).not.toHaveBeenCalled();
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it.each(["openai", "openai --json"])("includes the usage link on API failure for %s", async (args) => {
+		let handler: any;
+		usageExtension({
+			on: () => {},
+			registerCommand: (_name: string, command: any) => { handler = command.handler; },
+			appendEntry: () => {},
+		} as any);
+		const notify = vi.fn();
+		const accessToken = token({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-123" } });
+		const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 401 }));
+		try {
+			await handler(args, {
+				modelRegistry: { getProviderAuth: async () => ({ auth: { apiKey: accessToken }, source: "OAuth" }) },
+				ui: { notify },
+			});
+			const output = notify.mock.calls.at(-1)![0];
+			const error = args.includes("--json") ? JSON.parse(output).error : output;
+			expect(error).toContain("OpenAI usage request failed (401)");
+			expect(error).toContain("https://chatgpt.com/settings/usage");
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("fetches limits on demand through /usage openai without updating a widget", async () => {
 		let handler: ((args: string, ctx: any) => Promise<void>) | undefined;
 		usageExtension({
@@ -95,7 +147,7 @@ describe("Codex usage limits", () => {
 			rate_limit: { primary_window: { used_percent: 6, limit_window_seconds: 604_800, reset_after_seconds: 60 } },
 		}), { status: 200 }));
 		const ctx = {
-			modelRegistry: { getApiKeyForProvider: async () => accessToken },
+			modelRegistry: { getProviderAuth: vi.fn(async () => ({ auth: { apiKey: accessToken }, source: "OAuth" })) },
 			ui: {
 				notify: (text: string) => notices.push(text),
 				setWidget: vi.fn(),
