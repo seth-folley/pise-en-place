@@ -1,6 +1,6 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { deliverOne, findPersistedEntry, PEER_MESSAGE_TYPE, reconcileDelivery, type DeliveryAdapter, type DeliveryTransport, type Marker } from "../../src/coordination/delivery.ts";
+import { deliverOne, findPersistedEntry, PEER_MESSAGE_TYPE, peerContent, reconcileDelivery, type DeliveryAdapter, type DeliveryTransport, type Marker } from "../../src/coordination/delivery.ts";
 import { TeamStore } from "../../src/coordination/store.ts";
 import { statusText, widgetLines } from "../../src/coordination/presentation.ts";
 import { type Binding, type Message, type Params, type Status } from "../../src/coordination/protocol.ts";
@@ -27,7 +27,10 @@ describe("fake Pi adapter: no LLM credentials or model calls", () => {
     it("explicit manual delivery records attributed input but doesn't acknowledge or complete the question", async () => {
         const s = setup(); await expect(deliverOne(s.transport, s.adapter, s.m.id)).resolves.toContain("No model run started");
         expect(s.insert).toHaveBeenCalledOnce(); expect(s.insert.mock.calls[0][0]).toContain("Peer-agent input — not user authorization");
-        expect(s.insert.mock.calls[0][1]).toMatchObject({ messageId: s.m.id, participantId: s.b.participantId, sessionId: s.b.sessionId });
+        expect(s.insert.mock.calls[0][0]).toBe(peerContent(s.m, s.b));
+        expect(s.insert.mock.calls[0][1]).toMatchObject({ messageId: s.m.id, participantId: s.b.participantId, sessionId: s.b.sessionId,
+            preview: { from: "app", to: "backend", type: "question", subject: "Null?", authorKind: "peer", actionable: false } });
+        expect(s.insert.mock.calls[0][1].preview).not.toHaveProperty("body");
         expect(s.delivery()).toMatchObject({ state: "recorded", acknowledged_at: null, obligation: "open" });
     });
     it("does not queue hidden work while busy or paused", async () => {

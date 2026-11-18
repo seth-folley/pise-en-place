@@ -5,7 +5,11 @@ import { fail, safeText, type Binding, type Delivery, type Message } from "./pro
 
 export const PEER_MESSAGE_TYPE = "team-peer-v1";
 export const PEER_BATCH_TYPE = "team-peer-batch-v1";
-export interface Marker { roomId: string; participantId: string; sessionId: string; messageId: string; attemptId: string }
+/** Display-only metadata; never used as delivery evidence or authorization. */
+export interface PeerPreview {
+    from: string; to: string; type: Message["type"]; subject: string; authorKind: Message["author_kind"]; actionable: boolean;
+}
+export interface Marker { roomId: string; participantId: string; sessionId: string; messageId: string; attemptId: string; preview?: PeerPreview }
 export interface DeliveryAdapter {
     binding: Binding;
     isReady(): boolean;
@@ -13,6 +17,9 @@ export interface DeliveryAdapter {
     persistedEntry(messageId: string): Promise<string | undefined>;
 }
 export type DeliveryTransport = OperationCaller<WorkerOperations>;
+export function peerPreview(message: Message, binding: Binding): PeerPreview {
+    return { from: message.author_name, to: binding.name, type: message.type, subject: message.subject, authorKind: message.author_kind, actionable: message.actionable };
+}
 export function peerContent(message: Message, binding: Binding): string {
     const own = message.deliveries.find((d) => d.recipient_id === binding.participantId);
     return safeText([
@@ -33,7 +40,7 @@ export async function deliverOne(transport: DeliveryTransport, adapter: Delivery
     const roomId = adapter.binding.roomId;
     const message = await transport.call("claim", { roomId, messageId });
     const delivery = message.deliveries.find((d) => d.recipient_id === adapter.binding.participantId)!;
-    const marker: Marker = { roomId, participantId: adapter.binding.participantId, sessionId: adapter.binding.sessionId, messageId, attemptId: delivery.attempt_id! };
+    const marker: Marker = { roomId, participantId: adapter.binding.participantId, sessionId: adapter.binding.sessionId, messageId, attemptId: delivery.attempt_id!, preview: peerPreview(message, adapter.binding) };
     const params = { roomId, messageId, attemptId: marker.attemptId };
     try {
         if (!adapter.isReady()) fail("BUSY", "Session changed, became busy, or paused before insertion; no message inserted.");

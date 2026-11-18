@@ -48,15 +48,16 @@ export function pageText(page: Page): string {
     ].join("\n"));
 }
 /** Plain lines, themed/truncated by the TUI adapter. No prompt content or background model work. */
-export function widgetLines(status: Status | undefined, stale: boolean, roomName: string, localHold = false): string[] {
+export function widgetLines(status: Status | undefined, stale: boolean, roomName: string, localHold = false, expanded = false): string[] {
     if (!status) return [`TEAM ${roomName} · broker disconnected/connecting${localHold ? " · LOCAL HOLD" : ""}`, "  Presence unknown · /team status"];
     const joined = status.participants.filter((p) => p.joined);
     const connected = joined.filter((p) => p.presence === "connected").length;
     const lines = [
         `TEAM ${status.room.name} · ${stale ? "broker unavailable · cached presence STALE" : `${connected}/${joined.length} connected`}${status.room.paused ? " · PAUSED" : ""}${localHold ? " · LOCAL HOLD" : ""}`,
     ];
-    for (const p of joined.slice(0, 4)) lines.push(`  ${p.name}${p.id === status.you ? " (you)" : ""} · ${stale ? "unknown" : p.presence === "connected" ? p.runtime : p.presence}${p.paused ? ` · AUTO PAUSED · ${p.eligiblePending} eligible waiting` : ""}${p.needsReply ? ` · ${p.needsReply} needs reply` : ""}`);
-    if (joined.length > 4) lines.push(`  … ${joined.length - 4} more participants`);
+    const visible = expanded ? joined : joined.slice(0, 4);
+    for (const p of visible) lines.push(`  ${p.name}${p.id === status.you ? " (you)" : ""} · ${stale ? "unknown" : p.presence === "connected" ? p.runtime : p.presence}${p.paused ? ` · AUTO PAUSED · ${p.eligiblePending} eligible waiting` : ""}${p.needsReply ? ` · ${p.needsReply} needs reply` : ""}`);
+    if (joined.length > visible.length) lines.push(`  … ${joined.length - visible.length} more participants`);
     const self = joined.find((p) => p.id === status.you);
     if (self?.paused || localHold) lines.push(`  ${self?.pause_kind === "provider_error" ? "Provider error · successful human continuation or" : "Inspect/reconcile, then"} /team resume local`);
     lines.push(`  ${status.questions} requests · ${status.discussions} threads · ${status.attention} attention${status.automation?.blocked ? ` · ${status.automation.blocked} budget-blocked` : ""}${stale ? " (cached)" : ""} · /team status`);

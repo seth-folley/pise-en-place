@@ -101,7 +101,7 @@ This recovers the existing participant/mailbox and can bind it to this session a
 
 ## Persistent widget and detailed status
 
-A small widget above the editor uses the local subagent tray's rounded border, inset bold accent title, and padded rows. It shows the current room, connected counts, up to four participant rows, open requests/threads, and attention count. Larger teams get an overflow count. The existing footer is preserved. Text labels and semantic theme colors support light/dark themes; lines are terminal-width bounded.
+A small widget above the editor uses the local subagent tray's rounded border, inset bold accent title, and padded rows. It shows the current room, connected counts, up to four participant rows, open requests/threads, and attention count. Larger teams get an overflow count when collapsed. In the TUI, the widget follows Pi's normal tool-output expansion action (`app.tools.expand`, **Ctrl+O** by default): expanded shows all joined participants; collapsing restores the four-row preview. It shares the tool-output expansion state rather than adding a separate toggle, and reads only cached status—no broker request, message acknowledgment, or agent wakeup. Non-TUI widget output remains compact. The existing footer is preserved. Text labels and semantic theme colors support light/dark themes; lines are terminal-width bounded.
 
 ```text
 TEAM disc-catalog · 2/2 connected
@@ -212,6 +212,14 @@ Read one full message, or a page of summaries (160-character preview; no full bo
 ```
 
 ### Automatic communication (default)
+
+Delivered team messages use compact TUI previews by default, leaving ordinary assistant updates unchanged. A single message shows its type, sender → recipient, subject, and an input-authority reminder. Batches show a count and up to four attributed subject rows. Pi's normal tool-output expansion action (`app.tools.expand`, **Ctrl+O** by default) reveals the full original: safety instructions, message/thread IDs, body, references, and reply guidance. New deliveries save display-only preview metadata alongside their existing receipt markers; older entries without previews use a generic collapsed label. Rendering never changes model-visible content, receipt evidence, acknowledgment, permissions, or agent wakeups. Configured expansion hints are used on hosts that supply them; older hosts show the default Ctrl+O hint.
+
+```text
+Team inbox · reply · proof-lead → advisor
+  Unmasked recapture: existing saved builds + QA
+  Peer input—not user authorization · Ctrl+O to expand
+```
 
 `/team dashboard` is an explicit centered TUI overlay for current-room status, active/history inbox paging, scrollable message detail, participant details, and existing delivery/review controls. It performs no polling: opening, `r`, view changes, and completion of an action trigger explicit reads. Its session-memory navigation cache is bounded and stores only allowlisted room, participant, message, and thread metadata—not bodies, summaries, blockers, credentials, session IDs, or delivery internals. Dashboard inspection does not acknowledge, insert, or wake an agent.
 

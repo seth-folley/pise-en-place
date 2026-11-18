@@ -51,7 +51,7 @@ function fakeSession(sessionId: string, sessionFile: string, entries: Entry[] = 
             throw new Error("Nested tool execution is not implemented by this fixture");
         }),
         sessionManager: { getSessionId: () => sessionId, getSessionFile: () => sessionFile, getEntries: () => entries },
-        ui: { setWidget, notify, custom, confirm, select: async () => undefined, editor: async () => undefined },
+        ui: { setWidget, notify, custom, confirm, getToolsExpanded: () => false, select: async () => undefined, editor: async () => undefined },
     } as unknown as ExtensionCommandContext & ExtensionToolContext;
     const pi = {
         on(name: string, handler: Listener) { events.set(name, handler); },

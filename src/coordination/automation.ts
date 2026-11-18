@@ -1,6 +1,6 @@
 import { AgentCompletionTracker } from "../shared/agent-completion.ts";
 import type { Activation } from "./automation-store.ts";
-import { peerContent, type DeliveryTransport, type Marker } from "./delivery.ts";
+import { peerContent, peerPreview, type DeliveryTransport, type Marker } from "./delivery.ts";
 import type { Binding, RecoveryCheckpoint } from "./protocol.ts";
 
 export { PEER_BATCH_TYPE } from "./delivery.ts";
@@ -79,6 +79,7 @@ export class AutomaticDelivery {
             const marker: BatchMarker = { activationId: batch.id, messages: batch.messages.map((m) => ({
                 roomId: binding.roomId, participantId: binding.participantId, sessionId: binding.sessionId,
                 messageId: m.id, attemptId: m.deliveries.find((d) => d.recipient_id === binding.participantId)!.attempt_id!,
+                preview: peerPreview(m, binding),
             })) };
             this.active = { batch, submitted: true, started: false, completion: new AgentCompletionTracker(), signalAborted: false };
             // The final idle check and send occur synchronously, with no event-loop yield between them.

@@ -35,7 +35,13 @@ it("coalesces notifications, preserves peer authority labels, and records one pe
     for (let i = 0; i < 10; i++) s.automatic.kick();
     await expect.poll(() => s.insert.mock.calls.length).toBe(1);
     expect(s.insert.mock.calls[0][1].messages).toHaveLength(2);
+    for (const marker of s.insert.mock.calls[0][1].messages) {
+        expect(marker.preview).toEqual({ from: "a", to: "b", type: "question", subject: "Info", authorKind: "peer", actionable: false });
+        expect(marker.preview).not.toHaveProperty("body");
+    }
     expect(s.insert.mock.calls[0][0]).toContain("not user authorization");
+    expect(s.insert.mock.calls[0][0]).toContain("Do not expand scope");
+    expect(s.insert.mock.calls[0][0]).toContain("Need information");
     s.setReady(true); s.automatic.agentEnded([{ role: "assistant", stopReason: "stop" }]); await s.automatic.settled();
     expect(s.status().participants.find((p) => p.name === "b")?.pending).toBe(0);
     s.automatic.kick(); await new Promise((r) => setTimeout(r, 30)); expect(s.insert).toHaveBeenCalledOnce();
