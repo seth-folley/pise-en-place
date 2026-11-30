@@ -22,6 +22,10 @@ After changing extension code in an active Pi session, run Pi's `/reload` comman
 
 For editor validation/completion, see [configuration schemas](docs/configuration-validation.md): published Pi settings/models/keybindings references plus shipped schemas for Pise configuration and eval inputs. These are editor/CI aids; runtime defaults, error policies, permissions, and user files are unchanged.
 
+## Standalone Supacode installer
+
+[`supacode-install`](docs/supacode-install.md) builds the latest stable Supacode release in Debug and installs it on macOS. It works independently of Pi.
+
 ## What's included
 
 See the complete command reference in [HTML](docs/commands.html) or its agent-friendly [Markdown source](docs/commands.md) for syntax, behavior, persistence, prerequisites, and side effects of every slash command provided by this package.
