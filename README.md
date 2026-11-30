@@ -165,14 +165,14 @@ See the complete command reference in [HTML](docs/commands.html) or its agent-fr
 ### Model-selection skill
 
 - [`skills/model-selection/SKILL.md`](skills/model-selection/SKILL.md) classifies agent assignments by **task family × complexity × responsibility**, then looks up the prescribed OpenAI model and reasoning effort. Closest-fit rules handle mixed or imperfectly matching assignments without inventing a separate selection strategy.
-- **Implementation maps to GPT-6.1 Sol + medium for Bounded, high for Investigative, and max for Systemic**, for both Specialist and Outcome owner.
-- **Codebase discovery maps to GPT-6.1 Sol + medium for Bounded and high for Investigative/Systemic**, for both Specialist and Outcome owner.
-- **Research maps to GPT-6.1 Sol + medium for Bounded and high for Investigative/Systemic**, for both Specialist and Outcome owner.
-- **QA assessment maps to GPT-6.1 Sol + medium for Bounded and high for Investigative/Systemic**, for both Specialist and Outcome owner. It covers behavioral verification and integrated QA outcomes; appearance-focused assessments use the separate **Visual verification** family.
-- **Visual verification maps to GPT-6.1 Terra + medium for Bounded and GPT-6.1 Sol + high for Investigative/Systemic**, for both Specialist and Outcome owner.
-- **Diagnosis, Design and planning, and Coordination and integration map to GPT-6.1 Sol + medium for Bounded and high for Investigative/Systemic**, for both Specialist and Outcome owner.
-- **Review maps to GPT-6.1 Sol + medium for Bounded, high for Investigative, and xhigh for Systemic**, for both Specialist and Outcome owner.
-- **Communication maps to GPT-6.1 Terra + medium for Bounded and GPT-6.1 Sol + high for Investigative/Systemic**, for both Specialist and Outcome owner.
+- **Implementation maps to GPT-6.2 Sol + medium for Bounded, high for Investigative, and max for Systemic**, for both Specialist and Outcome owner.
+- **Codebase discovery maps to GPT-6.2 Sol + medium for Bounded and high for Investigative/Systemic**, for both Specialist and Outcome owner.
+- **Research maps to GPT-6.2 Sol + medium for Bounded and high for Investigative/Systemic**, for both Specialist and Outcome owner.
+- **QA assessment maps to GPT-6.2 Sol + medium for Bounded and high for Investigative/Systemic**, for both Specialist and Outcome owner. It covers behavioral verification and integrated QA outcomes; appearance-focused assessments use the separate **Visual verification** family.
+- **Visual verification maps to GPT-6.1 Terra + medium for Bounded and GPT-6.2 Sol + high for Investigative/Systemic**, for both Specialist and Outcome owner.
+- **Diagnosis, Design and planning, and Coordination and integration map to GPT-6.2 Sol + medium for Bounded and high for Investigative/Systemic**, for both Specialist and Outcome owner.
+- **Review maps to GPT-6.2 Sol + medium for Bounded, high for Investigative, and xhigh for Systemic**, for both Specialist and Outcome owner.
+- **Communication maps to GPT-6.1 Terra + medium for Bounded and GPT-6.2 Sol + high for Investigative/Systemic**, for both Specialist and Outcome owner.
 - **All 60 cells are populated.** Use `/skill:model-selection Classify this assignment: …` or ask naturally. The skill returns the approved pair or identifies the mapping gap; it does not invent a model choice. It is self-contained: consumers do not research benchmarks or load maintenance material to select a model.
 - The existing `./skills` package registration includes it; run `/reload` to discover it in an active session. No runtime tool, automatic routing, model switch, or configuration change is added.
 - [Reusable classification evaluations](evals/model-selection/README.md) cover selected task boundaries, parent/delegate responsibility, and unavailable mappings. They keep expected pairs relative to the matrix retained in each run and copy only the decision skill, not the reviewer answer key. `npm run validate` checks the files and copy layout; model-backed execution remains manual and separately authorized. These evaluate policy use, not model suitability.

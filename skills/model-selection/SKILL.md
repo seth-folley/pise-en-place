@@ -75,16 +75,16 @@ Use the task-family row and the complexity/responsibility column. Each populated
 
 | Task family | Bounded specialist | Bounded owner | Investigative specialist | Investigative owner | Systemic specialist | Systemic owner |
 | --- | --- | --- | --- | --- | --- | --- |
-| Codebase discovery | GPT-6.1 Sol + medium | GPT-6.1 Sol + medium | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high |
-| Research | GPT-6.1 Sol + medium | GPT-6.1 Sol + medium | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high |
-| Diagnosis | GPT-6.1 Sol + medium | GPT-6.1 Sol + medium | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high |
-| Design and planning | GPT-6.1 Sol + medium | GPT-6.1 Sol + medium | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high |
-| Implementation | GPT-6.1 Sol + medium | GPT-6.1 Sol + medium | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + max | GPT-6.1 Sol + max |
-| Review | GPT-6.1 Sol + medium | GPT-6.1 Sol + medium | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + xhigh | GPT-6.1 Sol + xhigh |
-| QA assessment | GPT-6.1 Sol + medium | GPT-6.1 Sol + medium | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high |
-| Visual verification | GPT-6.1 Terra + medium | GPT-6.1 Terra + medium | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high |
-| Coordination and integration | GPT-6.1 Sol + medium | GPT-6.1 Sol + medium | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high |
-| Communication | GPT-6.1 Terra + medium | GPT-6.1 Terra + medium | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high | GPT-6.1 Sol + high |
+| Codebase discovery | GPT-6.2 Sol + medium | GPT-6.2 Sol + medium | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high |
+| Research | GPT-6.2 Sol + medium | GPT-6.2 Sol + medium | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high |
+| Diagnosis | GPT-6.2 Sol + medium | GPT-6.2 Sol + medium | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high |
+| Design and planning | GPT-6.2 Sol + medium | GPT-6.2 Sol + medium | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high |
+| Implementation | GPT-6.2 Sol + medium | GPT-6.2 Sol + medium | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + max | GPT-6.2 Sol + max |
+| Review | GPT-6.2 Sol + medium | GPT-6.2 Sol + medium | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + xhigh | GPT-6.2 Sol + xhigh |
+| QA assessment | GPT-6.2 Sol + medium | GPT-6.2 Sol + medium | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high |
+| Visual verification | GPT-6.1 Terra + medium | GPT-6.1 Terra + medium | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high |
+| Coordination and integration | GPT-6.2 Sol + medium | GPT-6.2 Sol + medium | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high |
+| Communication | GPT-6.1 Terra + medium | GPT-6.1 Terra + medium | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high | GPT-6.2 Sol + high |
 
 Here, “owner” abbreviates Outcome owner.
 
@@ -110,9 +110,9 @@ Normally report one line: **Task family · Complexity · Responsibility → mode
 
 Classification and lookup examples:
 
-- An implementer follows a detailed plan for a local change and its tests, handing off to an integrating lead: **Implementation · Bounded · Specialist → GPT-6.1 Sol + medium**.
-- A focused reviewer traces lifecycle interactions across subsystems to assess regression parity, returning findings to a review owner: **Review · Systemic · Specialist → GPT-6.1 Sol + xhigh**. Narrow scope does not make the reasoning local.
-- A lead resolves dependencies and conflicting implementation/QA results across interdependent workstreams: **Coordination and integration · Systemic · Outcome owner → GPT-6.1 Sol + high**.
-- A QA agent owns coverage discovery, UI scripts, execution, failure analysis, and visual evidence for related screens with unresolved edge cases: **QA assessment · Investigative · Outcome owner → GPT-6.1 Sol + high**.
+- An implementer follows a detailed plan for a local change and its tests, handing off to an integrating lead: **Implementation · Bounded · Specialist → GPT-6.2 Sol + medium**.
+- A focused reviewer traces lifecycle interactions across subsystems to assess regression parity, returning findings to a review owner: **Review · Systemic · Specialist → GPT-6.2 Sol + xhigh**. Narrow scope does not make the reasoning local.
+- A lead resolves dependencies and conflicting implementation/QA results across interdependent workstreams: **Coordination and integration · Systemic · Outcome owner → GPT-6.2 Sol + high**.
+- A QA agent owns coverage discovery, UI scripts, execution, failure analysis, and visual evidence for related screens with unresolved edge cases: **QA assessment · Investigative · Outcome owner → GPT-6.2 Sol + high**.
 - A visual auditor owns comparison of a specified screenshot pair against approved layout requirements: **Visual verification · Bounded · Outcome owner → GPT-6.1 Terra + medium**.
-- A researcher compares APIs against stated requirements and hands off an evidence-backed answer: **Research · Investigative · Specialist → GPT-6.1 Sol + high**.
+- A researcher compares APIs against stated requirements and hands off an evidence-backed answer: **Research · Investigative · Specialist → GPT-6.2 Sol + high**.

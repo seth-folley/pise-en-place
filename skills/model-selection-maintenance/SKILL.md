@@ -20,6 +20,14 @@ Invoke manually with `/skill:model-selection-maintenance`, optionally specifying
 
 The classification dimensions, task-family definitions, and lookup behavior are fixed inputs. If they seem inadequate, raise a separate proposal; do not change them to fit available benchmarks. There is no requirement for different cells to use different models.
 
+### Classify the change before interpreting benchmarks
+
+- **Version update:** A documented successor in the same model line and tier, on the same provider, at the incumbent reasoning effort. Verify that the provider supports that effort and the tools, modalities, and context the assignment requires. Propose the compatible successor by default. Missing task- or effort-specific benchmarks make the proposal provisional, not a reason to retain the incumbent or claim a performance gain.
+- **Hold an update** only for a concrete concern, such as a relevant regression, a material cost or latency penalty, or a required capability that is unavailable or unverified. Name the affected cells, why the concern matters to their assignments, and what would resolve it. Do not extend a hold to unaffected cells.
+- **New selection:** An initial mapping, a change of line, tier, provider, or effort, or a candidate whose successor relationship cannot be established. Compare alternatives on task-specific value; there is no presumption in favor of the newer model.
+
+Separate bundled changes. For example, assess Sol 6.1 `high` → Sol 6.2 `high` as a version update, then compare Sol 6.2 `medium` against `high` as a new selection. Inconclusive evidence for reducing effort does not block the version update.
+
 ## 2. Gather source-linked evidence
 
 ### Start with the assignment, not the leaderboard
@@ -56,6 +64,8 @@ Assess the **model + reasoning effort pair** proposed for a cell. If the effort 
 
 - Establish representative assignments and an acceptance bar for the cells under review: correctness, completeness, verification, and the consequences of failure or rework. Use the human's stated resource constraints and priorities; do not invent a budget, quality threshold, or universal cost/quality exchange rate. If an unresolved tradeoff determines the recommendation, present the alternatives and ask the human rather than silently choosing a priority.
 - Compare credible alternative model/effort pairs, not just the strongest candidate against no alternative. Distinguish capability on evaluated work from suitability for this cell. Demanding benchmark wins alone do not establish useful gains on well-specified, local work; Bounded work is not automatically easy or low-consequence.
+For a version update, use the resource comparisons below to identify material penalties, not to require a benchmark win for every cell. For a new selection, justify the proposed tradeoff:
+
 - **More expensive or slower pair:** explain the meaningful outcome improvement expected over the alternative, the evidence for it, and why it matters for this cell. Higher aggregate benchmark performance alone is insufficient. Apply this check to increased reasoning effort as well as a different model; do not assume more reasoning always improves the result.
 - **Less expensive or faster pair:** justify that it meets the assignment's acceptance bar. Lower price, model tier, or a Bounded label is not evidence of suitability. Missing comparative evidence proves neither equivalence nor the need for a frontier model.
 - Consider total effort to reach an acceptable outcome, including retries, human review, and correction—not just token rates or initial response speed. Keep measured usage/cost/latency separate from estimates and unknowns; API prices are not subscription charges or observed task costs. Do not calculate cost per successful outcome without comparable success and resource measurements.
@@ -79,7 +89,7 @@ For each reviewed cell or explicit group, state the decision basis below. These 
 | --- | --- | --- |
 | Supported recommendation | Relevant evidence supports the pair's suitability and task-specific tradeoff without a material unresolved assumption deciding the choice. | Propose one concrete model/effort pair with supporting evidence, alternatives, and remaining limitations. Do not claim a proven optimum or guaranteed outcome. |
 | Provisional judgment | Available evidence and a reasoned transfer argument make a pair defensible, but material assumptions or human preferences still determine the choice. | Propose one concrete pair conditionally; identify the assumptions or tradeoff the human must accept, why this pair is preferable to the alternatives under those assumptions, and what evidence or observed failures would warrant reconsideration. |
-| Insufficient evidence | Missing or conflicting evidence, or an unresolved preference, prevents even a reasoned conditional choice. | Keep an initial cell Pending; do not replace an existing mapping. Identify the specific missing evidence or human decision needed to proceed. Make any suggested comparison actionable: candidate pairs, representative assignments, and acceptance criteria—not merely “run more evals.” |
+| Insufficient evidence | Missing or conflicting evidence, or an unresolved preference, prevents even a reasoned conditional choice. | For a new selection, keep an initial cell Pending or retain the existing mapping. For a version update, distinguish a specific blocker from missing performance data alone: the latter calls for a provisional proposal, not a hold. Identify the specific missing evidence or human decision needed to proceed. Make any suggested comparison actionable: candidate pairs, representative assignments, and acceptance criteria—not merely “run more evals.” |
 
 Imperfect benchmark coverage does not automatically require Pending. Conversely, calling a choice provisional does not justify an arbitrary mapping or bypass the marginal-benefit check. Keep contrary evidence and uncertainty visible in every state. If a preference would resolve the choice, ask about it explicitly; do not silently treat a proposed assumption as the human's preference. Suggest local evaluation when useful without running it automatically.
 

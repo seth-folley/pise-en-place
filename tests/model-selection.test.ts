@@ -83,18 +83,18 @@ describe("model-selection skill packaging", () => {
 			expect(row).toHaveLength(7);
 			// Exact approved mappings; preserve all family/column coverage.
 			expect(row.slice(1)).toEqual(row[0] === "Implementation"
-				? ["GPT-6.1 Sol + medium", "GPT-6.1 Sol + medium", "GPT-6.1 Sol + high", "GPT-6.1 Sol + high", "GPT-6.1 Sol + max", "GPT-6.1 Sol + max"]
+				? ["GPT-6.2 Sol + medium", "GPT-6.2 Sol + medium", "GPT-6.2 Sol + high", "GPT-6.2 Sol + high", "GPT-6.2 Sol + max", "GPT-6.2 Sol + max"]
 				: row[0] === "Review"
-					? ["GPT-6.1 Sol + medium", "GPT-6.1 Sol + medium", "GPT-6.1 Sol + high", "GPT-6.1 Sol + high", "GPT-6.1 Sol + xhigh", "GPT-6.1 Sol + xhigh"]
+					? ["GPT-6.2 Sol + medium", "GPT-6.2 Sol + medium", "GPT-6.2 Sol + high", "GPT-6.2 Sol + high", "GPT-6.2 Sol + xhigh", "GPT-6.2 Sol + xhigh"]
 					: row[0] === "Codebase discovery" || row[0] === "Research" || row[0] === "Diagnosis"
 						|| row[0] === "Design and planning" || row[0] === "QA assessment" || row[0] === "Coordination and integration"
-						? ["GPT-6.1 Sol + medium", "GPT-6.1 Sol + medium", "GPT-6.1 Sol + high", "GPT-6.1 Sol + high", "GPT-6.1 Sol + high", "GPT-6.1 Sol + high"]
+						? ["GPT-6.2 Sol + medium", "GPT-6.2 Sol + medium", "GPT-6.2 Sol + high", "GPT-6.2 Sol + high", "GPT-6.2 Sol + high", "GPT-6.2 Sol + high"]
 						: row[0] === "Visual verification" || row[0] === "Communication"
-							? ["GPT-6.1 Terra + medium", "GPT-6.1 Terra + medium", "GPT-6.1 Sol + high", "GPT-6.1 Sol + high", "GPT-6.1 Sol + high", "GPT-6.1 Sol + high"]
+							? ["GPT-6.1 Terra + medium", "GPT-6.1 Terra + medium", "GPT-6.2 Sol + high", "GPT-6.2 Sol + high", "GPT-6.2 Sol + high", "GPT-6.2 Sol + high"]
 							: Array(6).fill("Pending"));
 		}
-		expect(skillText).toContain("Review · Systemic · Specialist → GPT-6.1 Sol + xhigh");
-		expect(skillText).toContain("Coordination and integration · Systemic · Outcome owner → GPT-6.1 Sol + high");
+		expect(skillText).toContain("Review · Systemic · Specialist → GPT-6.2 Sol + xhigh");
+		expect(skillText).toContain("Coordination and integration · Systemic · Outcome owner → GPT-6.2 Sol + high");
 	});
 
 	it("separates appearance-focused verification from integrated QA ownership", () => {
@@ -104,7 +104,7 @@ describe("model-selection skill packaging", () => {
 		expect(skillText).toContain("| Visual verification | An appearance-focused assessment against references or visual requirements |");
 		expect(skillText).toContain("Classify separately delegated contributions independently.");
 		expect(skillText).toContain("A visual-only auditor can also be an Outcome owner.");
-		expect(skillText).toContain("QA assessment · Investigative · Outcome owner → GPT-6.1 Sol + high");
+		expect(skillText).toContain("QA assessment · Investigative · Outcome owner → GPT-6.2 Sol + high");
 		expect(skillText).toContain("Visual verification · Bounded · Outcome owner → GPT-6.1 Terra + medium");
 	});
 
