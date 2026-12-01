@@ -123,10 +123,10 @@ it("leaves global/project settings merge, schema metadata, and lenient subagent 
 	const { agent, cwd } = await temporary();
 	await put(path.join(agent, "settings.json"), { $schema: schemaUrl("settings"), subagents: { defaults: { model: "provider/base", thinking: "low" } }, contextFileFilter: { enabled: true, projects: { one: { ignore: ["a"] } } } });
 	await put(path.join(cwd, ".pi/settings.json"), { $schema: schemaUrl("settings"), subagents: { agents: { scout: { thinking: "high" } } }, contextFileFilter: { projects: { two: { scope: "paths", ignore: ["b"] } } } });
-	expect(loadSubagentConfig(cwd, "scout", { model: "provider/builtin", thinking: "off" })).toEqual({ model: "provider/base", thinking: "high" });
+	expect(loadSubagentConfig(cwd, "scout", { model: "provider/builtin", thinking: "off" }).config).toEqual({ model: "provider/base", thinking: "high" });
 	expect(loadContextFilterConfig(cwd, agent)).toEqual({ enabled: true, projects: { one: { ignore: ["a"] }, two: { scope: "paths", ignore: ["b"] } } });
 	await put(path.join(cwd, ".pi/settings.json"), { subagents: { defaults: { thinking: "invalid-runtime-value" } } });
-	expect(loadSubagentConfig(cwd, "scout", { model: "provider/builtin", thinking: "off" })).toEqual({ model: "provider/base", thinking: "low" });
+	expect(loadSubagentConfig(cwd, "scout", { model: "provider/builtin", thinking: "off" }).config).toEqual({ model: "provider/base", thinking: "low" });
 	await writeFile(path.join(cwd, ".pi/settings.json"), "{"); expect(loadContextFilterConfig(cwd, agent)?.projects).toHaveProperty("one");
 });
 

@@ -21,6 +21,28 @@ type SettingsFile = {
 
 export type ResolvedSubagentConfig = Required<SubagentModelConfig>;
 
+type SubagentConfigSelection = {
+    config: ResolvedSubagentConfig;
+    modelOverridden: boolean;
+};
+
+const openAIProviders = ["openai", "openai-codex"];
+
+/** Finds the exact built-in model under a configured OpenAI connection. */
+export function resolveBuiltInModel(
+    modelId: string,
+    available: readonly { provider: string; id: string }[],
+    parentProvider?: string,
+): { model: string } | { error: string } {
+    const candidates = openAIProviders.filter((provider) => available.some((model) => model.provider === provider && model.id === modelId));
+    const provider = candidates.length === 1 ? candidates[0] : candidates.find((id) => id === parentProvider);
+    if (provider) return { model: `${provider}/${modelId}` };
+    if (!candidates.length) {
+        return { error: `No configured OpenAI connection lists the exact model "${modelId}" (checked openai and openai-codex). Check /login and /model, or set a subagent model override.` };
+    }
+    return { error: `Model "${modelId}" is available under both openai and openai-codex. Select one of those providers in the parent session or set an explicit provider/model override for the subagent.` };
+}
+
 function isThinkingLevel(value: unknown): value is ThinkingLevel {
     return typeof value === "string" && (thinkingLevels as readonly string[]).includes(value);
 }
@@ -61,18 +83,18 @@ export function resolveSubagentConfig(
     builtIn: ResolvedSubagentConfig,
     globalConfig: SubagentsConfig = {},
     projectConfig: SubagentsConfig = {},
-): ResolvedSubagentConfig {
-    return {
-        ...builtIn,
+): SubagentConfigSelection {
+    const overrides = {
         ...globalConfig.defaults,
         ...globalConfig.agents?.[agent],
         ...projectConfig.defaults,
         ...projectConfig.agents?.[agent],
     };
+    return { config: { ...builtIn, ...overrides }, modelOverridden: overrides.model !== undefined };
 }
 
 /** Project settings override global settings, field-by-field, for each role. */
-export function loadSubagentConfig(cwd: string, agent: string, builtIn: ResolvedSubagentConfig): ResolvedSubagentConfig {
+export function loadSubagentConfig(cwd: string, agent: string, builtIn: ResolvedSubagentConfig): SubagentConfigSelection {
     const globalConfig = readSettings(path.join(getAgentDir(), "settings.json"));
     const projectConfig = readSettings(path.join(cwd, ".pi", "settings.json"));
     return resolveSubagentConfig(agent, builtIn, globalConfig, projectConfig);

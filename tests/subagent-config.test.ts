@@ -7,9 +7,9 @@ const builtIn: ResolvedSubagentConfig = { model: "anthropic/claude-haiku-4-5", t
 describe("subagent configuration", () => {
     it("loads the current package model and thinking defaults for each role", () => {
         expect(Object.fromEntries(getSubagentDefinitions().map(({ name, defaults }) => [name, defaults]))).toEqual({
-            scout: { model: "openai-codex/gpt-6-luna", thinking: "low" },
-            researcher: { model: "openai-codex/gpt-6.1-sol", thinking: "medium" },
-            reviewer: { model: "openai-codex/gpt-6.1-sol", thinking: "high" },
+            scout: { model: "gpt-6-luna", thinking: "low" },
+            researcher: { model: "gpt-6.2-sol", thinking: "medium" },
+            reviewer: { model: "gpt-6.2-sol", thinking: "high" },
         });
     });
 
@@ -24,12 +24,19 @@ describe("subagent configuration", () => {
         };
 
         expect(resolveSubagentConfig("scout", builtIn, globalConfig, projectConfig)).toEqual({
-            model: "openai/gpt-5",
-            thinking: "low",
+            config: { model: "openai/gpt-5", thinking: "low" },
+            modelOverridden: true,
         });
     });
 
     it("retains package role defaults when no settings are configured", () => {
-        expect(resolveSubagentConfig("scout", builtIn)).toEqual(builtIn);
+        expect(resolveSubagentConfig("scout", builtIn)).toEqual({ config: builtIn, modelOverridden: false });
+    });
+
+    it("does not treat a thinking-only override as a model override", () => {
+        expect(resolveSubagentConfig("scout", builtIn, { defaults: { thinking: "medium" } })).toEqual({
+            config: { ...builtIn, thinking: "medium" },
+            modelOverridden: false,
+        });
     });
 });

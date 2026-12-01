@@ -19,7 +19,7 @@ import { getUsageSessionState, inheritedUsageTagsEnvironmentVariable } from "../
 import { Type } from "typebox";
 import { getSubagentDefinitions, type SubagentDefinition } from "./agents.ts";
 import { disabledSkillDirectoriesEnvironmentVariable } from "./disabled-skill-guard.ts";
-import { loadSubagentConfig, type ResolvedSubagentConfig } from "./config.ts";
+import { loadSubagentConfig, resolveBuiltInModel, type ResolvedSubagentConfig } from "./config.ts";
 import { createSubagentWidget } from "./widget.ts";
 import { subagentOutcome, subagentOutcomeLabel, subagentResultText } from "./completion.ts";
 import { formatSubagentSessionRuns, getSubagentSessionRuns, subagentSessionEntryType, type SubagentSessionRun } from "./sessions.ts";
@@ -272,8 +272,16 @@ export default function (pi: ExtensionAPI) {
 
             await mapConcurrent(tasks, async (task, index) => {
                 const definition = definitions.get(task.agent)!;
-                const config = loadSubagentConfig(ctx.cwd, definition.name, definition.defaults);
-                results[index] = await runSubagent(definition, task.task, ctx.cwd, config, childSessionDir, inheritedTags, disabledSkillDirectories, signal, (partial) => { results[index] = { ...partial }; reportProgress(); });
+                const { config, modelOverridden } = loadSubagentConfig(ctx.cwd, definition.name, definition.defaults);
+                const selection = modelOverridden
+                    ? { model: config.model }
+                    : resolveBuiltInModel(config.model, ctx.modelRegistry.getAvailable(), ctx.model?.provider);
+                if ("error" in selection) {
+                    results[index] = { ...results[index], config, stderr: selection.error, exitCode: 1, outcome: "error", activity: "failed" };
+                    reportProgress();
+                    return;
+                }
+                results[index] = await runSubagent(definition, task.task, ctx.cwd, { ...config, model: selection.model }, childSessionDir, inheritedTags, disabledSkillDirectories, signal, (partial) => { results[index] = { ...partial }; reportProgress(); });
                 const result = results[index];
                 if (result.childSessionId && result.childSessionDir && result.startedAt) {
                     const run: SubagentSessionRun = {

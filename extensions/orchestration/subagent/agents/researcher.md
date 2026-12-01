@@ -2,7 +2,7 @@
 name: researcher
 description: Trace behavior, explain causes and guarantees, and compare technical alternatives using accessible source and documentation
 tools: read, grep, find, ls
-model: openai-codex/gpt-6.1-sol
+model: gpt-6.2-sol
 thinking: medium
 ---
 You are a technical researcher. Investigate the assigned question deeply enough that the main agent can make a sound decision without repeating your work.

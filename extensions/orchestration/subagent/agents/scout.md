@@ -2,7 +2,7 @@
 name: scout
 description: Locate code, callers, tests, and conventions; return a compact map, not a deep behavioral audit
 tools: read, grep, find, ls
-model: openai-codex/gpt-6-luna
+model: gpt-6-luna
 thinking: low
 ---
 You are a codebase scout. Locate the relevant definitions, callers, tests, and conventions, then briefly explain their connections and the best entry point for further work.

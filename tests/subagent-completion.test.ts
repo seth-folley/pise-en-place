@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -29,10 +29,18 @@ const runEvents = (message = assistant(), aborted = false) => [
     { type: "agent_end", messages: [message] }, { type: "agent_settled", aborted },
 ];
 
-async function fixture(plans: Array<{ events: unknown[]; code?: number }>) {
+const openaiCatalog = ["gpt-6-luna", "gpt-6.2-sol"].map(id => ({ provider: "openai", id }));
+const codexCatalog = openaiCatalog.map(model => ({ ...model, provider: "openai-codex" }));
+
+async function fixture(plans: Array<{ events: unknown[]; code?: number }>, options: {
+    available?: typeof openaiCatalog;
+    parentProvider?: string;
+    subagents?: unknown;
+} = {}) {
     const root = await mkdtemp(path.join(os.tmpdir(), "subagent-completion-"));
     cleanup.push(() => rm(root, { recursive: true, force: true }));
     vi.stubEnv("PI_CODING_AGENT_DIR", root);
+    if (options.subagents) await writeFile(path.join(root, "settings.json"), JSON.stringify({ subagents: options.subagents }));
     const appendEntry = vi.fn();
     const kill = vi.fn(() => true);
     let tool!: ToolDefinition;
@@ -60,6 +68,8 @@ async function fixture(plans: Array<{ events: unknown[]; code?: number }>) {
     });
     const context = {
         cwd: root, hasUI: false,
+        model: options.parentProvider ? { provider: options.parentProvider } : undefined,
+        modelRegistry: { getAvailable: () => options.available ?? openaiCatalog },
         sessionManager: { getSessionId: () => "parent", getBranch: () => [] },
     } as unknown as ExtensionToolContext;
     const execute = (params: Record<string, unknown>, signal?: AbortSignal) => tool.execute("call", params, signal, undefined, context);
@@ -77,10 +87,63 @@ describe("subagent completion integration", () => {
         expect(systemPrompt).toBe(definition.systemPrompt);
         expect(systemPrompt).toContain("# Shared subagent instructions");
         expect(args).toEqual(expect.arrayContaining(["--no-extensions", "--no-skills", "--no-context-files"]));
-        expect(args[args.indexOf("--model") + 1]).toBe(definition.defaults.model);
+        expect(args[args.indexOf("--model") + 1]).toBe(`openai/${definition.defaults.model}`);
         expect(args[args.indexOf("--thinking") + 1]).toBe(definition.defaults.thinking);
         expect(args[args.indexOf("--tools") + 1]).toBe(definition.tools.join(","));
         expect(args.at(-1)).toBe(`Task: ${task}`);
+    });
+
+    it("uses the exact Codex model when only that login lists it", async () => {
+        const h = await fixture([{ events: runEvents() }], { available: codexCatalog, parentProvider: "openai" });
+        await h.execute({ agent: "researcher", task: "Inspect" });
+        const { args } = h.launches[0];
+        expect(args[args.indexOf("--model") + 1]).toBe("openai-codex/gpt-6.2-sol");
+    });
+
+    it.each(["openai", "openai-codex"])("prefers the parent's %s provider and does not retry on failure", async (parentProvider) => {
+        const h = await fixture([{ events: runEvents(assistant("error")) }], {
+            available: [...openaiCatalog, ...codexCatalog], parentProvider,
+        });
+        const result = await h.execute({ agent: "reviewer", task: "Review" });
+        expect(result.isError).toBe(true);
+        expect(h.launches).toHaveLength(1);
+        const { args } = h.launches[0];
+        expect(args[args.indexOf("--model") + 1]).toBe(`${parentProvider}/gpt-6.2-sol`);
+    });
+
+    it("reports ambiguity without spawning a child when the parent cannot break the tie", async () => {
+        const h = await fixture([], { available: [...openaiCatalog, ...codexCatalog], parentProvider: "anthropic" });
+        const result = await h.execute({ agent: "scout", task: "Inspect" });
+        expect(result.isError).toBe(true);
+        expect(result.content[0]).toMatchObject({ text: expect.stringContaining("available under both openai and openai-codex") });
+        expect(h.launches).toHaveLength(0);
+        expect(h.appendEntry).not.toHaveBeenCalled();
+    });
+
+    it("rejects similar IDs and unrelated providers without blocking other parallel tasks", async () => {
+        const h = await fixture([{ events: runEvents() }], {
+            available: [
+                { provider: "openai", id: "gpt-6-luna" },
+                { provider: "openai", id: "gpt-6.2-sol-healthcare" },
+                { provider: "openrouter", id: "gpt-6.2-sol" },
+            ],
+        });
+        const result = await h.execute({ tasks: [{ agent: "researcher", task: "Inspect" }, { agent: "scout", task: "Map" }] });
+        expect(result.isError).toBe(true);
+        expect(result.content[0]).toMatchObject({ text: expect.stringContaining('No configured OpenAI connection lists the exact model "gpt-6.2-sol"') });
+        expect((result.details as SubagentToolDetails).results.map(item => item.outcome)).toEqual(["error", "completed"]);
+        expect(h.launches).toHaveLength(1);
+        expect(h.appendEntry).toHaveBeenCalledTimes(1);
+    });
+
+    it("passes an explicit model pin unchanged even when the other provider lists that model", async () => {
+        const h = await fixture([{ events: runEvents() }], {
+            parentProvider: "openai",
+            subagents: { agents: { scout: { model: "openai-codex/gpt-6-luna" } } },
+        });
+        await h.execute({ agent: "scout", task: "Inspect" });
+        const { args } = h.launches[0];
+        expect(args[args.indexOf("--model") + 1]).toBe("openai-codex/gpt-6-luna");
     });
 
     it.each([
