@@ -1,14 +1,28 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { chmod, link, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { agentLabel, reviewRef } from "../orca/plugins/orca-review/notify-protocol.mts";
 import { notifications } from "../orca/plugins/orca-review/notify-service.mts";
-import { serializeSnapshot, type Snapshot } from "../orca/plugins/orca-review/review-format.mts";
+import { readSnapshot, serializeSnapshot, type Snapshot } from "../orca/plugins/orca-review/review-format.mts";
+
+const plugin = resolve("orca/plugins/orca-review");
 
 async function setup(duplicates = false) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "orca-review-notify-")));
+  const scratch = await realpath(await mkdtemp(join(tmpdir(), "orca-review-notify-")));
+  const home = join(scratch, "home");
+  const root = join(scratch, "checkout");
+  await mkdir(home);
+  await mkdir(root);
+  const command = (cwd: string, executable: string, ...args: string[]) => execFileSync(executable, args, {
+    cwd, encoding: "utf8", env: { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+  }).trim();
+  command(root, "git", "init", "-q");
   const workspace = { id: "repo::" + root, path: root, hostId: "local" };
+  const gitView = { ...workspace, worktreeId: workspace.id, workspaceKind: "git", isActive: true };
+  const worktrees = [gitView, { ...gitView, worktreeId: "other", path: join(scratch, "other"), isActive: false }];
+  const capture = (cwd = root) => command(cwd, process.execPath, join(plugin, "capture.mts"));
   const dir = join(root, ".tmp", "orca-review");
   await mkdir(dir, { recursive: true });
   const file = join(dir, "unstaged-1234abcd.orca-review.json");
@@ -28,10 +42,7 @@ async function setup(duplicates = false) {
   const service = notifications(async (args) => {
     calls.push(args);
     switch (args.slice(0, 2).join(" ")) {
-      case "worktree ps": return { worktrees: [
-        { ...workspace, worktreeId: workspace.id, workspaceKind: "git", isActive: true },
-        { ...workspace, worktreeId: "other", workspaceKind: "git", isActive: false },
-      ] };
+      case "worktree ps": return { worktrees };
       case "agent list": return { agents: [
         { ...session, orcaSessionId: "aa11", kind: "chat", agent: "codex", paneKey: "chat:1", title: "Code chat" },
         { ...terminal, orcaSessionId: "aaaabbbb-1", paneKey: "tab:leaf" },
@@ -60,8 +71,10 @@ async function setup(duplicates = false) {
       case "agent installed": return { agents: [{ id: "codex", name: "Codex" }, { id: "pi", name: "Pi", default: true }] };
       default: return {};
     }
-  }, "/local/review tools/comment's file.mts");
-  return { root, file, snapshot, workspace, calls, service, ref: await reviewRef(snapshot) };
+  }, "/local/review tools/comment's file.mts", home);
+  const cleanup = () => rm(scratch, { recursive: true, force: true });
+  return { root, file, snapshot, workspace, calls, service, ref: await reviewRef(snapshot),
+    scratch, command, capture, cleanup, gitView, worktrees };
 }
 
 test("lists only live agents in this worktree and offers installed agents for immediate launch", async () => {
@@ -94,7 +107,7 @@ test("lists only live agents in this worktree and offers installed agents for im
     expect(launch.slice(0, 7)).toEqual(["agent", "launch", "--agent", "pi", "--worktree", `id:${workspaceId}`, "--prompt"]);
     expect(env.calls.some(([cmd, action]) => cmd === "terminal" && action === "send")).toBe(false);
   } finally {
-    await rm(env.root, { recursive: true, force: true });
+    await env.cleanup();
   }
 });
 
@@ -112,7 +125,7 @@ test("differentiates matching labels and keeps the selected pane as the recipien
     await env.service.send({ ...env.ref, workspaceId, key: terminals[2].key });
     expect(env.calls.find(([cmd]) => cmd === "orchestration")?.slice(2, 4)).toEqual(["--to", "term_ab14"]);
   } finally {
-    await rm(env.root, { recursive: true, force: true });
+    await env.cleanup();
   }
 });
 
@@ -127,7 +140,7 @@ test.each(["branch", "pr"] as const)("finds captured %s reviews for toolbar noti
     await writeFile(join(env.root, ".tmp", "orca-review", `${scope}-1234abcd.orca-review.json`), serializeSnapshot(snapshot));
     expect((await env.service.list(await reviewRef(snapshot))).agents.length).toBeGreaterThan(0);
   } finally {
-    await rm(env.root, { recursive: true, force: true });
+    await env.cleanup();
   }
 });
 
@@ -142,7 +155,7 @@ test("can start an agent for a review with a diff but no comments", async () => 
     const launch = env.calls.find(([cmd, action]) => cmd === "agent" && action === "launch")!;
     expect(launch.at(-1)).toContain("even if no comments exist yet");
   } finally {
-    await rm(env.root, { recursive: true, force: true });
+    await env.cleanup();
   }
 });
 
@@ -165,6 +178,123 @@ test("refuses to send from a changed workspace or an unsaved or stale review", a
     await expect(env.service.send({ ...env.ref, workspaceId, key })).rejects.toThrow("Open a snapshot");
     expect(env.calls.some(([, action]) => ["send", "launch"].includes(action))).toBe(false);
   } finally {
-    await rm(env.root, { recursive: true, force: true });
+    await env.cleanup();
+  }
+});
+
+test.each(["folder-workspace", "git"])("finds saved global comments and routes the external Review folder (%s) to its Git worktree", async (workspaceKind) => {
+  const env = await setup();
+  try {
+    await writeFile(join(env.root, "sample.ts"), "old\n");
+    env.command(env.root, "git", "add", "sample.ts");
+    await writeFile(join(env.root, "sample.ts"), "new\n");
+    const path = env.capture();
+    const snapshot = readSnapshot(await readFile(path, "utf8"));
+    env.command(env.root, process.execPath, join(plugin, "comment.mts"), path, snapshot.diffId,
+      "sample.ts", "new", "1", "Saved outside the checkout");
+    const saved = readSnapshot(await readFile(path, "utf8"));
+    expect(saved.comments[0].body).toBe("Saved outside the checkout");
+    const ref = await reviewRef(saved);
+
+    expect((await env.service.list(ref)).workspaceId).toBe(env.workspace.id);
+    expect((await env.service.list(env.ref)).workspaceId).toBe(env.workspace.id);
+    await expect(env.service.list(await reviewRef(snapshot))).rejects.toThrow("Save the Review tab");
+
+    env.gitView.isActive = false;
+    const folder = { ...env.gitView, path: dirname(path), worktreeId: "folder:review", workspaceKind, isActive: true };
+    env.worktrees.push(folder);
+    const { workspaceId, agents } = await env.service.list(ref);
+    expect(workspaceId).toBe(folder.worktreeId);
+    const send = { ...ref, workspaceId, key: agents.find(({ kind }) => kind === "new")!.key };
+    await env.service.send(send);
+    const launch = env.calls.find(([cmd, action]) => cmd === "agent" && action === "launch")!;
+    expect(launch).toContain(`id:${env.workspace.id}`);
+    expect(launch.at(-1)).toContain(path);
+
+    env.worktrees.push({ ...env.gitView, worktreeId: "duplicate-orca-registration" });
+    await expect(env.service.list(ref)).rejects.toThrow("originating local Git worktree");
+    env.worktrees.pop();
+
+    // Switching the displayed workspace invalidates even a picker for the same origin.
+    folder.isActive = false;
+    env.gitView.isActive = true;
+    await expect(env.service.send(send)).rejects.toThrow("workspace changed");
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("rejects an unrelated worktree and symlink or hard-link aliases to its review", async () => {
+  const env = await setup();
+  try {
+    env.command(env.root, "git", "-c", "user.name=Review Test", "-c", "user.email=review@example.invalid",
+      "commit", "--allow-empty", "-qm", "initial");
+    const sibling = join(env.scratch, "other");
+    env.command(env.root, "git", "worktree", "add", "--detach", sibling);
+    const other = env.capture(sibling);
+    const ref = await reviewRef(readSnapshot(await readFile(other, "utf8")));
+    const own = env.capture();
+    const alias = join(dirname(own), "unstaged-aabbccdd.orca-review.json");
+
+    await expect(env.service.list(ref)).rejects.toThrow("Open a snapshot");
+    await symlink(other, alias);
+    await expect(env.service.list(ref)).rejects.toThrow("Open a snapshot");
+    await rm(alias);
+    await link(other, alias);
+    await expect(env.service.list(ref)).rejects.toThrow("Open a snapshot");
+    await rm(alias);
+
+    // A legacy directory cannot redirect discovery to another checkout/storage folder.
+    await chmod(dirname(dirname(env.file)), 0o777);
+    await expect(env.service.list(env.ref)).rejects.toThrow("Open a snapshot");
+    await chmod(dirname(dirname(env.file)), 0o700);
+    await rename(dirname(env.file), join(env.scratch, "old-legacy"));
+    await symlink(dirname(other), dirname(env.file), "dir");
+    await expect(env.service.list(ref)).rejects.toThrow("Open a snapshot");
+
+    // Do not infer the origin from a lookalike folder outside the storage root.
+    env.gitView.isActive = false;
+    const outside = join(env.scratch, basename(dirname(other)));
+    await symlink(dirname(other), outside, "dir");
+    env.worktrees.push({ ...env.gitView, path: outside, worktreeId: "folder:fake", workspaceKind: "folder-workspace", isActive: true });
+    await expect(env.service.list(ref)).rejects.toThrow("local Orca Git worktrees");
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test.skipIf(process.getuid?.() === 0)("does not assume a unique match when a candidate is unreadable", async () => {
+  const env = await setup();
+  try {
+    const path = env.capture();
+    const contents = await readFile(path, "utf8");
+    const ref = await reviewRef(readSnapshot(contents));
+    await writeFile(join(dirname(env.file), basename(path)), contents, { mode: 0o000 });
+    await expect(env.service.list(ref)).rejects.toThrow("Could not inspect saved review");
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("fails closed for duplicate snapshots across new and legacy storage or substituted metadata", async () => {
+  const env = await setup();
+  try {
+    const path = env.capture();
+    const original = await readFile(path, "utf8");
+    const ref = await reviewRef(readSnapshot(original));
+    const duplicate = join(dirname(env.file), basename(path));
+    await writeFile(duplicate, original);
+    await expect(env.service.list(ref)).rejects.toThrow("More than one saved file matches");
+    await rm(duplicate);
+
+    const metadata = join(dirname(path), "worktree.json");
+    const info = JSON.parse(await readFile(metadata, "utf8"));
+    await writeFile(metadata, JSON.stringify({ ...info, gitCommonDir: env.scratch }));
+    await expect(env.service.list(ref)).rejects.toThrow("does not match this Git worktree");
+    env.gitView.isActive = false;
+    env.worktrees.push({ ...env.gitView, path: dirname(path), worktreeId: "folder:review", workspaceKind: "folder-workspace", isActive: true });
+    await expect(env.service.list(ref)).rejects.toThrow("does not match this Git worktree");
+  } finally {
+    await env.cleanup();
   }
 });

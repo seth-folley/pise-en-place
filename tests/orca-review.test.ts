@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
@@ -154,16 +154,20 @@ test("the comment helper allows the first note and rejects a stale diff ID witho
 });
 
 test("captures staged and unstaged snapshots from a real temporary Git worktree", () => {
-  const root = mkdtempSync(join(tmpdir(), "orca-review-test-"));
+  const area = mkdtempSync(join(tmpdir(), "orca-review-test-"));
+  const root = join(area, "checkout");
+  const home = join(area, "home");
   const capture = resolve("orca/plugins/orca-review/capture.mts");
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+  const env = { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, env, encoding: "utf8" });
   const snapshot = (...args: string[]) => {
-    const path = execFileSync(process.execPath, [capture, ...args], { cwd: root, encoding: "utf8" }).trim();
+    const path = execFileSync(process.execPath, [capture, ...args], { cwd: root, env, encoding: "utf8" }).trim();
     return readSnapshot(readFileSync(path, "utf8"));
   };
   try {
+    mkdirSync(root);
+    mkdirSync(home);
     git("init", "-q");
-    writeFileSync(join(root, ".gitignore"), ".tmp/\n");
     writeFileSync(join(root, "spaced name"), "base\n");
     git("add", ".");
     git("-c", "user.name=Review Test", "-c", "user.email=review@example.invalid", "commit", "-qm", "init");
@@ -184,6 +188,6 @@ test("captures staged and unstaged snapshots from a real temporary Git worktree"
     expect(snapshot().diffId).not.toBe(unstaged.diffId);
     expect(unstaged.files[0].patch).not.toContain("newer edit");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(area, { recursive: true, force: true });
   }
 });

@@ -18,6 +18,7 @@ After changing or installing extensions, run Pi's built-in `/reload` command.
 | [`/todos`](#todos) | Manage the current session's todo list and widget |
 | [`/context`](#context) | Inspect or configure context-file, skill, and private-guidance filtering |
 | [`/pr`](#pr) | Show the current branch's PR or start human-led PR assistance |
+| [`/orca-review`](#orca-review) | Open a pinned Git diff in local Orca Desktop |
 | [`/jira-worktree`](#jira-worktree) | Create and open a Supacode worktree for a Jira item |
 | [`/share-local`](#share-local) | Export the current session to local HTML |
 | [`/md`](#md) | Render a Markdown file in the conversation |
@@ -350,6 +351,22 @@ It then expands the skill into one orientation request in the current session/cw
 Local source is eligible only after repository/revision checks: clean exact head permits observed working-tree reads; dirty/different heads use Git objects; unrelated/missing/uncertain checkouts use remote evidence. Git inspection disables lazy fetching, replacement objects, FSMonitor, and optional locks; unsupported Git inspection falls back remotely. Revalidate local state before later reads.
 
 Preparation has a 45-second overall deadline (15 seconds/8 MiB per subprocess). Reload/session replacement/tree navigation invalidates pending work; there is no idle-preparation Escape UI or automatic retry after cancelling a turn. Native asynchronous send/authentication failures appear through Pi's extension error channel; requesting orientation is not proof it succeeded. Normal session history retains requests/evidence; no new cache, ledger, or report is created. There is no launch flag or headless assistance entry point. See the [manual smoke checklist](pr-assist-implementation-plan.md#7-acceptance-and-validation).
+
+### `/orca-review`
+
+```text
+/orca-review
+/orca-review --unstaged
+/orca-review --staged
+/orca-review --base origin/main
+/orca-review --pr 123
+/orca-review --pr https://github.com/OWNER/REPO/pull/123
+/orca-review --help
+```
+
+Bare `/orca-review` captures **unstaged tracked edits** in Pi’s current Git worktree. `--base` compares local `HEAD` against the merge base with the named local ref or commit; `--pr` captures the published PR. Opening the tab does not start an audit, notify an agent, or post to GitHub. If the tab fails to open after capture, Pi reports the saved snapshot path.
+
+Requires the Orca CLI on `PATH`, Orca Desktop with the Local Review plugin approved and enabled, and Node 22.18+. New snapshots go in a private per-worktree directory under `~/.local/share/orca-review/worktrees/`, not in the checkout. No Git ignore rule is needed, and existing `.tmp/orca-review/` snapshots still work in place. See [plugin setup, capture limits, and manual cleanup](../orca/plugins/orca-review/README.md).
 
 ### `/jira-worktree`
 

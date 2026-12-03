@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   commitPattern, githubPRPattern, githubRepoName, MAX_SNAPSHOT_BYTES, serializeSnapshot, splitGitDiff,
   type Revision, type Snapshot
 } from './review-format.mts'
+import { resolveWorktree, storageDirectory } from './worktree-storage.mts'
 
 type Capture = { scope: 'unstaged' | 'staged' } | { scope: 'branch'; base: string } | { scope: 'pr'; pr: string }
 
@@ -93,14 +94,9 @@ function prRevision(root: string, input: string): Revision {
 }
 
 function capture(input: Capture): string {
-  const root = realpathSync(git(process.cwd(), ['rev-parse', '--show-toplevel']).replace(/\r?\n$/, ''))
+  const worktree = resolveWorktree(process.cwd())
+  const root = worktree.worktreePath
   const { scope } = input
-  const relative = `.tmp/orca-review/${scope}-${randomUUID().slice(0, 8)}.orca-review.json`
-  try {
-    git(root, ['check-ignore', '--quiet', '--', relative])
-  } catch {
-    throw new Error('The snapshot location is not ignored by Git. Ignore .tmp/orca-review/ first.')
-  }
 
   let revision: Revision | undefined
   if (scope === 'branch' || scope === 'pr') {
@@ -129,10 +125,9 @@ function capture(input: Capture): string {
   }
   const contents = serializeSnapshot(snapshot)
 
-  const path = join(root, relative)
-  const directory = dirname(path)
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  if (realpathSync(directory) !== directory) throw new Error('The review directory must not be a symlink.')
+  const directory = storageDirectory(worktree, { create: true })
+  if (!directory) throw new Error('Review storage became unavailable during capture.')
+  const path = join(directory, `${scope}-${randomUUID().slice(0, 8)}.orca-review.json`)
   writeFileSync(path, contents, { flag: 'wx', mode: 0o600 })
   return path
 }

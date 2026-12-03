@@ -1,11 +1,13 @@
 import { constants } from 'node:fs'
 import { open, readdir, realpath } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { MAX_SNAPSHOT_BYTES, readSnapshot, scopes } from './review-format.mts'
 import { agentLabel, reviewRef, type AgentTarget, type ReviewRef } from './notify-protocol.mts'
+import { resolveWorktree, savedReviewDirectories, worktreeForStorageFolder } from './worktree-storage.mts'
 
 type CLI = (args: string[], cwd?: string) => Promise<unknown>
-type Workspace = { id: string; path: string }
+type Workspace = { id: string; viewId: string; path: string; worktree: ReturnType<typeof resolveWorktree> }
 type Target = AgentTarget & { route: string; identity: string }
 
 function object(value: unknown): Record<string, unknown> {
@@ -88,33 +90,37 @@ function distinguishTargets(targets: Target[]) {
 
 const captureName = new RegExp(`^(${scopes.join('|')})-[a-f0-9]{8}\\.orca-review\\.json$`)
 
-async function findSavedReview(root: string, ref: ReviewRef) {
-  const directory = join(await realpath(root), '.tmp', 'orca-review')
-  if (await realpath(directory).catch(() => undefined) !== directory) {
-    throw new Error('Open a snapshot captured in this local workspace before notifying an agent.')
-  }
-  const entries = await readdir(directory, { withFileTypes: true })
+async function findSavedReview(worktree: Workspace['worktree'], ref: ReviewRef, home: string) {
+  const directories = savedReviewDirectories(worktree, home)
   const matches: string[] = []
   let foundSnapshot = false
-  for (const entry of entries) {
-    if (!entry.isFile() || !captureName.test(entry.name)) continue
-    const path = join(directory, entry.name)
-    // Do not follow a replaced entry and do not read unbounded files.
-    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => undefined)
-    if (!handle) continue
-    try {
-      const stat = await handle.stat()
-      if (!stat.isFile() || stat.size > MAX_SNAPSHOT_BYTES) continue
-      const data = Buffer.alloc(stat.size + 1)
-      const { bytesRead } = await handle.read(data, 0, data.length, 0)
-      if (bytesRead !== stat.size) continue
-      const snapshot = readSnapshot(data.toString('utf8', 0, bytesRead))
-      if (snapshot.diffId !== ref.diffId || snapshot.capturedAt !== ref.capturedAt) continue
-      foundSnapshot = true
-      if ((await reviewRef(snapshot)).digest !== ref.digest) continue
-      matches.push(path)
-    } catch { /* Ignore files that are unreadable or aren't review snapshots. */ }
-    finally { await handle.close() }
+  const uid = process.getuid?.()
+  for (const directory of directories) {
+    if (await realpath(directory) !== directory) throw new Error('The review directory changed during lookup.')
+    const entries = await readdir(directory, { withFileTypes: true })
+    for (const entry of entries) {
+      if (!entry.isFile() || !captureName.test(entry.name)) continue
+      if (await realpath(directory) !== directory) throw new Error('The review directory changed during lookup.')
+      const path = join(directory, entry.name)
+      // Fail if a candidate can't be inspected: we haven't established a unique match.
+      const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((cause) => {
+        throw new Error(`Could not inspect saved review: ${path}`, { cause })
+      })
+      try {
+        const stat = await handle.stat()
+        if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_SNAPSHOT_BYTES || (uid !== undefined && stat.uid !== uid)) continue
+        const data = Buffer.alloc(stat.size + 1)
+        const { bytesRead } = await handle.read(data, 0, data.length, 0)
+        if (bytesRead !== stat.size) throw new Error('A saved review changed during lookup. Try again.')
+        let snapshot
+        try { snapshot = readSnapshot(data.toString('utf8', 0, bytesRead)) }
+        catch { continue } // Not a valid review snapshot.
+        if (snapshot.diffId !== ref.diffId || snapshot.capturedAt !== ref.capturedAt) continue
+        foundSnapshot = true
+        if ((await reviewRef(snapshot)).digest !== ref.digest) continue
+        matches.push(path)
+      } finally { await handle.close() }
+    }
   }
   if (matches.length > 1) throw new Error('More than one saved file matches this review snapshot.')
   if (matches.length === 0) {
@@ -122,6 +128,7 @@ async function findSavedReview(root: string, ref: ReviewRef) {
       ? 'Save the Review tab and make sure it shows the latest snapshot before notifying an agent.'
       : 'Open a snapshot captured in this local workspace before notifying an agent.')
   }
+  if (await realpath(matches[0]) !== matches[0]) throw new Error('The review path changed during lookup.')
   return matches[0]
 }
 
@@ -140,18 +147,42 @@ function prompt(ref: ReviewRef, path: string, helper: string) {
   ].join('\n')
 }
 
-export function notifications(run: CLI, helper: string) {
+function localWorkspace(row: Record<string, unknown>) {
+  const { worktreeId, path, hostId, workspaceKind } = row
+  if (typeof worktreeId === 'string' && worktreeId && typeof path === 'string' && isAbsolute(path) && hostId === 'local') {
+    return { id: worktreeId, path, kind: workspaceKind }
+  }
+}
+
+export function notifications(run: CLI, helper: string, home = homedir()) {
   async function activeWorkspace(): Promise<Workspace> {
     // The CLI's "active" selector means its working directory, not the foreground Orca workspace.
     const worktrees = rows(object(await run(['worktree', 'ps', '--limit', '1000'])).worktrees)
     const focused = worktrees.filter((row) => row.isActive === true)
     if (focused.length !== 1) throw new Error('Open the Review tab in a local Orca worktree first.')
-    const { worktreeId, path, hostId, workspaceKind } = focused[0]
-    if (typeof worktreeId !== 'string' || !worktreeId || typeof path !== 'string' ||
-        !isAbsolute(path) || hostId !== 'local' || workspaceKind !== 'git') {
-      throw new Error('Agent notification is only available in local Orca Git worktrees.')
+    const active = localWorkspace(focused[0])
+    if (active?.kind === 'git' || active?.kind === 'folder' || active?.kind === 'folder-workspace') {
+      // Orca 1.4.287 reports auto-opened folder-project roots as "git" in worktree ps.
+      const worktree = worktreeForStorageFolder(active.path, home)
+      if (worktree) {
+        // Match only the origin in the live Orca workspace list. Never search other review directories.
+        const registered = worktrees.flatMap((row) => {
+          const candidate = localWorkspace(row)
+          return candidate?.kind === 'git' ? [candidate] : []
+        })
+        const canonicalPaths = await Promise.all(registered.map(candidate => realpath(candidate.path).catch(() => undefined)))
+        const matches = registered.filter((_, i) => canonicalPaths[i] === worktree.worktreePath)
+        if (matches.length !== 1) throw new Error('Open the originating local Git worktree in Orca before notifying an agent.')
+        return { id: matches[0].id, viewId: active.id, path: worktree.worktreePath, worktree }
+      }
+      if (active.kind === 'git') {
+        const path = await realpath(active.path)
+        const identity = resolveWorktree(path)
+        if (identity.worktreePath !== path) throw new Error('The active workspace is not the Git worktree root.')
+        return { id: active.id, viewId: active.id, path, worktree: identity }
+      }
     }
-    return { id: worktreeId, path }
+    throw new Error('Agent notification is only available in local Orca Git worktrees or their saved Review folders.')
   }
 
   async function targets(workspace: Workspace): Promise<Target[]> {
@@ -206,17 +237,17 @@ export function notifications(run: CLI, helper: string) {
     async list(input: unknown) {
       const ref = requestRef(input)
       const workspace = await activeWorkspace()
-      await findSavedReview(workspace.path, ref)
-      return { workspaceId: workspace.id, agents: (await targets(workspace)).map(({ key, name, kind, detail }) => ({ key, name, kind, detail })) }
+      await findSavedReview(workspace.worktree, ref, home)
+      return { workspaceId: workspace.viewId, agents: (await targets(workspace)).map(({ key, name, kind, detail }) => ({ key, name, kind, detail })) }
     },
     async send(input: unknown) {
       const ref = requestRef(input)
       const { workspaceId, key } = object(input)
       const workspace = await activeWorkspace()
-      if (workspace.id !== workspaceId) throw new Error('The workspace changed. Reopen the notification picker.')
+      if (workspace.viewId !== workspaceId) throw new Error('The workspace changed. Reopen the notification picker.')
       const target = (await targets(workspace)).find((agent) => agent.key === key)
       if (!target) throw new Error('This agent is no longer available. Reopen the notification picker.')
-      const path = await findSavedReview(workspace.path, ref)
+      const path = await findSavedReview(workspace.worktree, ref, home)
       const body = prompt(ref, path, helper)
       if (target.kind === 'chat') {
         await run(['agent', 'send', target.route, body], workspace.path)

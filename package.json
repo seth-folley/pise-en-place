@@ -57,6 +57,7 @@
       "./extensions/productivity/copy-session-id.ts",
       "./extensions/productivity/cut-input.ts",
       "./extensions/productivity/current-pr.ts",
+      "./extensions/productivity/orca-review.ts",
       "./extensions/productivity/jira-worktree.ts",
       "./extensions/productivity/local-share.ts",
       "./extensions/productivity/markdown-output.ts",
