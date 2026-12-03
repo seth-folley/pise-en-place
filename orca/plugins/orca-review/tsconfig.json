@@ -1,0 +1,4 @@
+{
+  "extends": "./.orca/types/tsconfig.json",
+  "include": ["editor/**/*.ts", "review-format.mts"]
+}

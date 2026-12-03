@@ -145,6 +145,7 @@ See the complete command reference in [HTML](docs/commands.html) or its agent-fr
 ### PR assistance
 
 - `skills/pr-assist/SKILL.md` helps you review a PR: it starts with a behavioral summary, suggested reading order, and change-specific questions—not an independent agent review.
+- [Orca Review](orca/plugins/orca-review/README.md) opens a pinned local branch or GitHub PR diff in Orca. Use the [`orca-review` skill](skills/orca-review/SKILL.md) to ask an agent for inline callouts or replies without posting to GitHub.
 - Use `/pr assist <https://github.com/OWNER/REPO/pull/NUMBER>` in an idle TUI to prepare evidence and start orientation in the current session/cwd. Requires authenticated `gh` and the available/enabled skill. `/pr --help` and `/pr assist --help` describe usage. Direct `/skill:pr-assist <PR URL>` and ordinary requests still work; follow up with a walkthrough, specific concern, or comment draft. An agent-led review requires an explicit request.
 - Read-only by default: no checkout, fetch, code changes, or test execution without separate authorization. Comments remain drafts; the skill never posts or mutates a PR. It identifies inspected revisions and evidence limitations.
 - Reload Pi with `/reload` after adding or changing the skill. The existing package skill-directory registration includes it automatically.

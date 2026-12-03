@@ -1,0 +1,22 @@
+{
+  "manifestVersion": 2,
+  "id": "local-review",
+  "name": "Local Review",
+  "version": "0.1.0",
+  "description": "Review local Git snapshots and notify agents through the Orca CLI.",
+  "engines": { "orca": ">=1.4.287" },
+  "execution": "trusted-worker",
+  "main": "notify-worker.ts",
+  "pluginApi": 1,
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "review",
+        "title": "Review",
+        "extensions": [".orca-review.json"],
+        "entry": "editor/index.html",
+        "frame": "isolated"
+      }
+    ]
+  }
+}

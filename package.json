@@ -88,6 +88,7 @@
     "themes",
     "src",
     "docs",
+    "orca/plugins/orca-review",
     "README.md",
     "ROADMAP.md",
     "LICENSE"

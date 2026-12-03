@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "diffId": "ccb0e5bd5f52ad8189272f17d1cce582db01462d804accc6fa477e716a35f3f0",
+  "scope": "unstaged",
+  "capturedAt": "2026-01-01T00:00:00.000Z",
+  "files": [
+    {
+      "path": "src/review/format.ts",
+      "status": "M",
+      "patch": "diff --git a/src/review/format.ts b/src/review/format.ts\n--- a/src/review/format.ts\n+++ b/src/review/format.ts\n@@ -8,6 +8,10 @@\n export function summarize(paths: string[]): string {\n-  return paths.join(', ');\n+  if (paths.length === 0) return 'No files changed';\n+\n+  const sorted = [...paths].sort();\n+  const label = sorted.length === 1 ? 'file' : 'files';\n+  return `${sorted.length} ${label}: ${sorted.join(', ')}`;\n }\n \n export const snapshotFormat = 1;\n export const maxFiles = 100;\n"
+    },
+    {
+      "path": "docs/review.md",
+      "status": "A",
+      "patch": "diff --git a/docs/review.md b/docs/review.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/review.md\n@@ -0,0 +1,3 @@\n+# Local reviews\n+\n+A review refers to the changes captured in a snapshot.\n"
+    },
+    {
+      "path": "docs/old-review.md",
+      "status": "D",
+      "patch": "diff --git a/docs/old-review.md b/docs/old-review.md\ndeleted file mode 100644\n--- a/docs/old-review.md\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-# Old review flow\n-Open the active branch and inspect the current state.\n"
+    }
+  ]
+}
