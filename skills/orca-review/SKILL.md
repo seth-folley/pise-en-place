@@ -15,6 +15,10 @@ Orca Review is a pinned Git diff in Orca's **Review** tab. Inline threads are sa
 - **Working edits**: use the requested staged or unstaged scope. If the user just asks to open Orca Review and gives no target, default to unstaged tracked edits, like bare `/orca-review` in Pi. Do not substitute working edits when the user asked for a branch or PR. Neither working-edits mode includes untracked files.
 - **An existing discussion** (for example, “I left comments in the diff; let’s discuss”): reuse the snapshot the user or Notify agent handoff identifies. If none is named, use the worktree-scoped lookup below. Confirm before choosing between plausible snapshots; do not recapture and lose the discussion. Ask the user to save the tab if recent comments are missing.
 
+## PR Assist with `--orca`
+
+`/pr assist <PR-URL> --orca` is a separate opt-in path: it supplies a pinned snapshot through the orientation workflow, then opens it as an ordinary Orca Review tab, not a split. Use only the supplied snapshot; do not run `open_orca_review`, recapture, or fetch (including lazy Git fetches) on this path. Only zero to three optional local reading notes on verified visible lines may be saved through the orientation before the editor opens. This is not a request for an audit or permission to edit an already-open review. If capture or open fails, continue chat orientation and report the precise limit and any saved path.
+
 ## Open or read the snapshot
 
 For a new snapshot in the current Pi worktree, prefer `open_orca_review`. Pass `{ "pr": "123" }` (or the full URL), `{ "base": "origin/main" }`, `{ "staged": true }`, or `{}` for unstaged tracked edits. Use the returned `snapshotPath`. If opening fails after capture, report the saved path and reason; do not retry by creating another snapshot. This tool does not select the current branch's PR for you or perform a review.

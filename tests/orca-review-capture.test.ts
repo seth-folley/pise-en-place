@@ -115,6 +115,62 @@ else throw new Error('Unexpected gh invocation: ' + args);
 
 const storageRoot = (home: string) => join(home, ".local", "share", "orca-review", "worktrees");
 
+const pinnedPr = "https://github.com/example/sample/pull/9";
+const pinnedArgs = (base: string, head: string, pr = pinnedPr) => ["--no-fetch", "--pinned-pr", pr, base, head];
+
+test("pinned no-fetch capture uses supplied revisions, never queries GitHub, and returns an unpublished snapshot", () => {
+  const env = fixture();
+  try {
+    env.git("remote", "add", "origin", "https://github.com/example/sample.git");
+    const bin = join(env.area, "bin"), ghLog = join(env.area, "gh-called");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "gh"), `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(ghLog)}, 'unexpected'); process.exit(1);`, { mode: 0o700 });
+    const cliEnv = { ...env.cliEnv, PATH: `${bin}:${process.env.PATH}` };
+    const { worktree, snapshot } = JSON.parse(command(env.root, process.execPath, [script, ...pinnedArgs(env.base, env.head)], cliEnv));
+    expect(worktree.worktreePath).toBe(env.root);
+    expect(readSnapshot(JSON.stringify(snapshot))).toMatchObject({
+      scope: "pr", revision: { base: env.base, head: env.head, mergeBase: env.mergeBase, pr: pinnedPr },
+      files: [{ path: "review.txt", patch: expect.stringContaining("-common\n+published feature\n") }], comments: [],
+    });
+    expect(env.git("rev-parse", "HEAD")).toBe(env.base);
+    expect(existsSync(storageRoot(env.home))).toBe(false);
+    expect(() => command(env.root, process.execPath, [script, ...pinnedArgs(env.base, env.head, "https://github.com/other/repo/pull/9")], cliEnv))
+      .toThrow("fetch remote for other/repo");
+    const missing = "f".repeat(40);
+    expect(() => command(env.root, process.execPath, [script, ...pinnedArgs(env.base, missing)], cliEnv)).toThrow(`unavailable locally: ${missing}. No fetch was attempted.`);
+    expect(existsSync(ghLog)).toBe(false);
+    expect(existsSync(storageRoot(env.home))).toBe(false);
+  } finally { env.cleanup(); }
+});
+
+test("pinned capture refuses missing partial-clone blobs without even a lazy fetch", () => {
+  const env = fixture();
+  try {
+    env.git("config", "uploadpack.allowFilter", "true");
+    env.git("config", "uploadpack.allowAnySHA1InWant", "true");
+    const clone = join(env.area, "partial"), localUrl = `file://${env.root}`, githubUrl = "https://github.com/example/sample.git";
+    env.git("clone", "--quiet", "--filter=blob:none", "--no-checkout", localUrl, clone);
+    const git = (...args: string[]) => command(clone, "git", args, env.cliEnv).trim();
+    git("remote", "set-url", "origin", githubUrl);
+    git("config", `url.${localUrl}.insteadOf`, githubUrl);
+    const blob = env.git("rev-parse", `${env.head}:review.txt`);
+    expect(git("--no-lazy-fetch", "cat-file", "-t", env.head)).toBe("commit");
+    expect(() => git("--no-lazy-fetch", "cat-file", "-t", blob)).toThrow();
+    const trace = join(env.area, "capture.trace");
+    expect(() => command(clone, process.execPath, [script, ...pinnedArgs(env.base, env.head)], { ...env.cliEnv, GIT_TRACE2_EVENT: trace }))
+      .toThrow("Could not read the pinned diff with lazy fetching disabled");
+    expect(() => git("--no-lazy-fetch", "cat-file", "-t", blob)).toThrow();
+    const events = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const starts = events.filter(event => event.event === "start");
+    expect(starts.length).toBeGreaterThan(4);
+    expect(starts.every(event => event.argv.includes("--no-lazy-fetch"))).toBe(true);
+    expect(events.some(event => event.argv?.includes("fetch"))).toBe(false);
+    expect(existsSync(storageRoot(env.home))).toBe(false);
+    // Positive control: this promisor can actually supply the missing blob.
+    expect(git("cat-file", "-t", blob)).toBe("blob");
+  } finally { env.cleanup(); }
+});
+
 test("capture groups files by canonical checkout, leaves a tracked .tmp unchanged, and needs no ignore rule", () => {
   const env = fixture();
   try {

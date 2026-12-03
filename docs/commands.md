@@ -335,14 +335,14 @@ Project filter rules are written to global `~/.pi/agent/settings.json` under `co
 
 ```text
 /pr
-/pr assist <https://github.com/OWNER/REPO/pull/NUMBER>
+/pr assist <https://github.com/OWNER/REPO/pull/NUMBER> [--orca]
 /pr --help
 /pr assist --help
 ```
 
 Bare `/pr` uses `git` and authenticated GitHub CLI (`gh`) to find the current branch's PR, then displays metadata without starting an agent turn. It requires a Git repository with a GitHub remote; existing non-TUI lookup support is unchanged.
 
-`/pr assist` requires an idle TUI with no pending messages, authenticated `gh`, and the discovered, readable, enabled `pr-assist` skill. Supply exactly one HTTPS GitHub.com PR URL; `/files` or `/commits` suffixes and query/fragment are normalized away. Bare numbers, omitted URLs, Enterprise hosts, and extra arguments are not supported. Help/completion do not collect evidence or start a model turn.
+`/pr assist` requires an idle TUI with no pending messages, authenticated `gh`, and the discovered, readable, enabled `pr-assist` skill. Supply exactly one HTTPS GitHub.com PR URL; `/files` or `/commits` suffixes and query/fragment are normalized away. Bare numbers, omitted URLs, Enterprise hosts, and arguments other than the optional trailing `--orca` are not supported. Help/completion do not collect evidence or start a model turn.
 
 Assist prepares read-only metadata and up to 300 file summaries, records base/head SHAs, and rechecks revisions/count after pagination (retrying once if they move). Patches, source, discussion, and checks are not collected by the helper; the agent reads selected evidence on demand. Partial coverage/body or inventory truncation is labeled. Kickoff evidence is bounded to 64 KiB UTF-8, with body text capped at 12 KiB.
 
@@ -350,7 +350,11 @@ It then expands the skill into one orientation request in the current session/cw
 
 Local source is eligible only after repository/revision checks: clean exact head permits observed working-tree reads; dirty/different heads use Git objects; unrelated/missing/uncertain checkouts use remote evidence. Git inspection disables lazy fetching, replacement objects, FSMonitor, and optional locks; unsupported Git inspection falls back remotely. Revalidate local state before later reads.
 
-Preparation has a 45-second overall deadline (15 seconds/8 MiB per subprocess). Reload/session replacement/tree navigation invalidates pending work; there is no idle-preparation Escape UI or automatic retry after cancelling a turn. Native asynchronous send/authentication failures appear through Pi's extension error channel; requesting orientation is not proof it succeeded. Normal session history retains requests/evidence; no new cache, ledger, or report is created. There is no launch flag or headless assistance entry point. See the [manual smoke checklist](pr-assist-implementation-plan.md#7-acceptance-and-validation).
+Required chat preparation has a 45-second deadline (15 seconds/8 MiB per subprocess). Reload/session replacement/tree navigation invalidates pending work; there is no idle-preparation Escape UI or automatic retry after cancelling a turn. Native asynchronous send/authentication failures appear through Pi's extension error channel; requesting orientation is not proof it succeeded. Normal session history retains requests/evidence; plain assist creates no local snapshot, cache, ledger, or report. There is no headless assistance entry point. See the [manual smoke checklist](pr-assist-implementation-plan.md#7-acceptance-and-validation).
+
+With `--orca`, Pi also attempts one short, no-fetch capture of the **same PR identity, base and head**, comparing its merge base to the head. It requires a matching GitHub fetch remote, a non-shallow checkout with the necessary local objects, Node 22.18+, and (to open the snapshot) Orca Desktop with the Local Review plugin approved and enabled. The chat orientation uses that exact diff, with zero to three optional reading notes on verified visible lines. Notes are saved with the new snapshot before opening, not appended to an existing editor. Chat references the saved notes in reading order and stops for your direction.
+
+Orca 1.4.287 opens this as an **ordinary Review tab**, not a split beside Pi. The private snapshot is outside the checkout, so Orca may open it in a separate folder workspace. If capture fails (including missing objects with lazy fetching disabled), chat continues with the limitation. If only opening fails, use the reported saved path to [open the same snapshot](../orca/plugins/orca-review/README.md#open-a-review-from-pi) without recapturing.
 
 ### `/orca-review`
 

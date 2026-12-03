@@ -20,7 +20,7 @@ orca plugin open local.local-review --editor "$PWD/orca/plugins/orca-review/exam
 
 With this Pi package loaded, run `/orca-review` in the worktree to open unstaged tracked edits. For other targets, use `/orca-review --staged`, `/orca-review --base origin/main`, or `/orca-review --pr 123` (a full PR URL works too). Use `/orca-review --help` to see the options. Pi needs Node 22.18+, Git, and the Orca CLI on `PATH`.
 
-The command only opens the diff; it doesn’t ask an agent to review it. If the tab fails to open after capture, fix the Orca setup and use the reported snapshot path to open it without recapturing:
+The command only opens the diff; it doesn’t ask an agent to review it. For a human-led orientation in Pi, `/pr assist <PR-URL> --orca` instead attempts one pinned, no-fetch capture (including no lazy Git fetches) and may include up to three optional local reading notes before opening. This uses an ordinary Review tab, not a split beside Pi. If the tab fails to open after capture, fix the Orca setup and use the reported snapshot path to open it without recapturing:
 
 ```sh
 orca plugin open local.local-review --environment local --editor "$snapshot_path" --json

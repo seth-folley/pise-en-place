@@ -1,14 +1,16 @@
 import { execFileSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { createHash } from 'node:crypto'
 import {
   commitPattern, githubPRPattern, githubRepoName, MAX_SNAPSHOT_BYTES, serializeSnapshot, splitGitDiff,
   type Revision, type Snapshot
 } from './review-format.mts'
-import { resolveWorktree, storageDirectory } from './worktree-storage.mts'
+import { publishSnapshot, resolveWorktree } from './worktree-storage.mts'
 
-type Capture = { scope: 'unstaged' | 'staged' } | { scope: 'branch'; base: string } | { scope: 'pr'; pr: string }
+type PinnedPr = { pr: string; base: string; head: string }
+type Capture = { scope: 'unstaged' | 'staged' } | { scope: 'branch'; base: string } |
+  { scope: 'pr'; pr: string; pinned?: PinnedPr }
+type Git = (args: string[]) => string
+const noFetchOptions = ['--no-lazy-fetch', '--no-optional-locks', '-c', 'core.fsmonitor=false']
 
 function run(cwd: string, executable: string, args: string[]): string {
   return execFileSync(executable, args, {
@@ -16,8 +18,6 @@ function run(cwd: string, executable: string, args: string[]): string {
     stdio: ['ignore', 'pipe', 'pipe']
   })
 }
-
-const git = (cwd: string, args: string[]) => run(cwd, 'git', ['--no-replace-objects', ...args])
 
 function parseArgs(args: string[]): Capture {
   const [flag, value] = args
@@ -27,21 +27,29 @@ function parseArgs(args: string[]): Capture {
     if (flag === '--base') return { scope: 'branch', base: value }
     if (flag === '--pr') return { scope: 'pr', pr: value }
   }
+  // Internal handoff from Pi's already-verified PR metadata. No second GitHub observation.
+  if (args.length === 5 && flag === '--no-fetch' && value === '--pinned-pr') {
+    const [, , pr, base, head] = args
+    if (!githubPRPattern.test(pr) || !commitPattern.test(base) || !commitPattern.test(head)) {
+      throw new Error('A pinned PR requires a canonical GitHub PR URL and full base/head commit IDs.')
+    }
+    return { scope: 'pr', pr, pinned: { pr, base, head } }
+  }
   throw new Error('Usage: node capture.mts [--staged | --base <ref> | --pr <number-or-GitHub-URL>]')
 }
 
-function resolveCommit(root: string, ref: string) {
+function resolveCommit(git: Git, ref: string) {
   try {
-    return git(root, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`]).trim()
+    return git(['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`]).trim()
   } catch {
     throw new Error(`Cannot resolve ${JSON.stringify(ref)} to a local commit.`)
   }
 }
 
-function mergeBase(root: string, base: string, head: string) {
+function mergeBase(git: Git, base: string, head: string) {
   let result: string
   try {
-    result = git(root, ['merge-base', '--all', base, head]).trim()
+    result = git(['merge-base', '--all', base, head]).trim()
   } catch {
     throw new Error('The base and head do not have an available common ancestor.')
   }
@@ -52,10 +60,10 @@ function mergeBase(root: string, base: string, head: string) {
 const repoPattern = new RegExp(`^${githubRepoName}$`, 'i')
 const remotePattern = new RegExp(`^(?:https://github\\.com/|git@github\\.com:|ssh://git@github\\.com/)(${githubRepoName})$`, 'i')
 
-function matchRemote(root: string, repo: string) {
+function matchRemote(git: Git, repo: string) {
   // Match a configured fetch URL, not an arbitrary URL returned by remote metadata.
-  for (const name of git(root, ['remote']).trim().split('\n').filter(Boolean)) {
-    const url = git(root, ['config', '--get', `remote.${name}.url`]).trim()
+  for (const name of git(['remote']).trim().split('\n').filter(Boolean)) {
+    const url = git(['config', '--get', `remote.${name}.url`]).trim()
     if (remotePattern.exec(url.replace(/\/$/, '').replace(/\.git$/i, ''))?.[1].toLowerCase() === repo.toLowerCase()) {
       return url
     }
@@ -63,73 +71,86 @@ function matchRemote(root: string, repo: string) {
   throw new Error(`Run capture in an Orca worktree with a GitHub fetch remote for ${repo}.`)
 }
 
-function prRevision(root: string, input: string): Revision {
+function prRevision(root: string, git: Git, input: string): Revision {
   const url = githubPRPattern.exec(input)
   const number = url?.[2] ?? (/^[1-9][0-9]*$/.test(input) ? input : undefined)
   if (!number) throw new Error('Pass a PR number or a https://github.com/OWNER/REPO/pull/NUMBER URL.')
   const repo = url?.[1] ?? run(root, 'gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']).trim()
   if (!repoPattern.test(repo)) throw new Error('Could not determine the GitHub repository for this PR.')
-  const remote = matchRemote(root, repo)
+  const remote = matchRemote(git, repo)
   const pr = JSON.parse(run(root, 'gh', ['api', '--hostname', 'github.com', '--method', 'GET',
     `repos/${repo}/pulls/${number}`, '--jq', '{base: .base.sha, head: .head.sha}'])) as { base?: unknown; head?: unknown }
   const { base, head } = pr
   if (typeof base !== 'string' || !commitPattern.test(base) || typeof head !== 'string' || !commitPattern.test(head)) {
     throw new Error('GitHub did not report valid base and head commit IDs.')
   }
+  return pinnedRevision(git, { base, head, pr: `https://github.com/${repo}/pull/${number}` }, remote)
+}
 
+function pinnedRevision(git: Git, { base, head, pr }: PinnedPr, fetchRemote?: string): Revision {
   function hasCommit(id: string) {
-    try { return git(root, ['cat-file', '-t', id]).trim() === 'commit' } catch { return false }
+    try { return git(['cat-file', '-t', id]).trim() === 'commit' } catch { return false }
   }
   const missing = [...new Set([base, head])].filter((id) => !hasCommit(id))
   if (missing.length) {
+    if (!fetchRemote) throw new Error(`Required pinned PR commit(s) unavailable locally: ${missing.join(', ')}. No fetch was attempted.`)
     try {
-      git(root, ['fetch', '--no-tags', '--no-prune', '--no-prune-tags', '--no-recurse-submodules',
-        '--no-write-fetch-head', '--no-auto-maintenance', '--', remote, ...missing])
+      git(['fetch', '--no-tags', '--no-prune', '--no-prune-tags', '--no-recurse-submodules',
+        '--no-write-fetch-head', '--no-auto-maintenance', '--', fetchRemote, ...missing])
     } catch {
       throw new Error('Could not fetch the pinned PR commits. Check Git credentials for the matching remote and retry capture.')
     }
     if (!missing.every(hasCommit)) throw new Error('A pinned PR commit is still missing after fetching.')
   }
-  return { base, head, mergeBase: mergeBase(root, base, head), pr: `https://github.com/${repo}/pull/${number}` }
+  return { base, head, mergeBase: mergeBase(git, base, head), pr }
 }
 
 function capture(input: Capture): string {
-  const worktree = resolveWorktree(process.cwd())
-  const root = worktree.worktreePath
   const { scope } = input
+  const pinned = scope === 'pr' ? input.pinned : undefined
+  const gitOptions = ['--no-replace-objects', ...(pinned ? noFetchOptions : [])]
+  const worktree = resolveWorktree(process.cwd(), pinned ? gitOptions : [])
+  const root = worktree.worktreePath
+  const git: Git = args => run(root, 'git', [...gitOptions, ...args])
 
   let revision: Revision | undefined
   if (scope === 'branch' || scope === 'pr') {
-    if (git(root, ['rev-parse', '--is-shallow-repository']).trim() === 'true') {
+    if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') {
       throw new Error('Branch and PR capture require a non-shallow checkout to find the correct merge base.')
     }
     if (scope === 'branch') {
-      const base = resolveCommit(root, input.base)
-      const head = resolveCommit(root, 'HEAD')
-      revision = { base, head, mergeBase: mergeBase(root, base, head) }
+      const base = resolveCommit(git, input.base)
+      const head = resolveCommit(git, 'HEAD')
+      revision = { base, head, mergeBase: mergeBase(git, base, head) }
+    } else if (pinned) {
+      matchRemote(git, githubPRPattern.exec(pinned.pr)![1])
+      revision = pinnedRevision(git, pinned)
     } else {
-      revision = prRevision(root, input.pr)
+      revision = prRevision(root, git, input.pr)
     }
   }
-  const output = git(root, [
+  const diffArgs = [
     'diff', ...(scope === 'staged' ? ['--cached'] : []), '--raw', '-z', '--patch',
     '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '--find-renames',
     '--submodule=short', '--output-indicator-new=+', '--output-indicator-old=-',
     '--output-indicator-context= ', '--unified=3', ...(revision ? [revision.mergeBase, revision.head] : []), '--'
-  ])
+  ]
+  let output: string
+  try { output = git(diffArgs) } catch (error) {
+    const cause = error as Error & { code?: string; stderr?: string }
+    if (!pinned || cause.code === 'ENOBUFS') throw error
+    throw new Error(`Could not read the pinned diff with lazy fetching disabled: ${cause.stderr?.trim() || cause.message}`)
+  }
   const diffId = createHash('sha256').update(scope + '\0')
   if (revision) diffId.update(JSON.stringify(revision) + '\0')
   const snapshot: Snapshot = {
     version: 1, diffId: diffId.update(output).digest('hex'), scope, capturedAt: new Date().toISOString(),
     ...(revision ? { revision } : {}), files: splitGitDiff(output), comments: []
   }
+  if (!pinned) return publishSnapshot(worktree, snapshot)
+  // Do not publish an editable file until Pi has finished selecting its optional notes.
   const contents = serializeSnapshot(snapshot)
-
-  const directory = storageDirectory(worktree, { create: true })
-  if (!directory) throw new Error('Review storage became unavailable during capture.')
-  const path = join(directory, `${scope}-${randomUUID().slice(0, 8)}.orca-review.json`)
-  writeFileSync(path, contents, { flag: 'wx', mode: 0o600 })
-  return path
+  return `{"worktree":${JSON.stringify(worktree)},"snapshot":${contents.trimEnd()}}`
 }
 
 try {

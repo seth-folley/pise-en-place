@@ -2,6 +2,8 @@
 
 Status: slash-command implementation complete; automated validation results are recorded below. Live smoke checks remain unperformed. The startup flag was dropped by user decision after its qualification exposed pending CLI-input ownership problems on reload. There is **no launch argument or automatic startup behavior** in scope, and startup-only probes have been removed.
 
+This handoff records the original chat-only implementation. The later opt-in `/pr assist <PR-URL> --orca` is documented in [Commands](commands.md#pr) and does not change plain assist or add startup behavior.
+
 ## 1. Goal and approved scope
 
 Build tooling that starts **human-led PR assistance**, not an autonomous PR review. The initial result is a brief orientation: behavioral change, reading order, change-specific questions, and evidence limits. The agent stops and lets the human direct further investigation. Independent review requires an explicit request.

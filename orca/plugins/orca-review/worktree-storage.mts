@@ -6,23 +6,28 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { serializeSnapshot, type Snapshot } from './review-format.mts'
 
-type Worktree = { version: 1; worktreePath: string; gitCommonDir: string; gitCommonDirId: string }
+export type Worktree = { version: 1; worktreePath: string; gitCommonDir: string; gitCommonDirId: string }
 const metadataName = 'worktree.json'
 const metadataLimit = 64 * 1024
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
 const alreadyExists = (error: unknown) => (error as NodeJS.ErrnoException).code === 'EEXIST'
 
-export function resolveWorktree(cwd: string): Worktree {
-  const gitPath = (...args: string[]) => realpathSync(execFileSync('git', ['rev-parse', ...args], {
+export function resolveWorktree(cwd: string, gitOptions: readonly string[] = []): Worktree {
+  const gitPath = (...args: string[]) => realpathSync(execFileSync('git', [...gitOptions, 'rev-parse', ...args], {
     cwd, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe']
   }).replace(/\r?\n$/, ''))
   const worktreePath = gitPath('--show-toplevel')
   const gitCommonDir = gitPath('--path-format=absolute', '--git-common-dir')
   // Identify the Git repository, not a remote or a checkout generation. A different
   // repository installed at the same path must not inherit the snapshots.
-  const stat = statSync(gitCommonDir, { bigint: true })
-  return { version: 1, worktreePath, gitCommonDir, gitCommonDirId: `${stat.dev}:${stat.ino}:${stat.birthtimeNs}` }
+  return { version: 1, worktreePath, gitCommonDir, gitCommonDirId: gitDirectoryIdentity(gitCommonDir) }
+}
+
+function gitDirectoryIdentity(path: string) {
+  const stat = statSync(path, { bigint: true })
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`
 }
 
 function directoryName(worktreePath: string) {
@@ -130,6 +135,21 @@ export function storageDirectory(worktree: Worktree, { home = homedir(), create 
   }
   verifyMetadata(directory, worktree)
   return directory
+}
+
+export function publishSnapshot(worktree: Worktree, snapshot: Snapshot): string {
+  if (realpathSync(worktree.worktreePath) !== worktree.worktreePath || gitDirectoryIdentity(worktree.gitCommonDir) !== worktree.gitCommonDirId) {
+    throw new Error('The Git worktree changed since capture; snapshot was not saved.')
+  }
+  const contents = serializeSnapshot(snapshot)
+  const directory = storageDirectory(worktree, { create: true })
+  if (!directory) throw new Error('Review storage became unavailable during capture.')
+  const path = join(directory, `${snapshot.scope}-${randomUUID().slice(0, 8)}.orca-review.json`)
+  // Publish a complete new file; never replace a review an editor could already hold.
+  const temp = join(directory, `.review-${randomUUID()}.tmp`)
+  writeFileSync(temp, contents, { flag: 'wx', mode: 0o600 })
+  try { linkSync(temp, path) } finally { unlinkSync(temp) }
+  return path
 }
 
 // Orca's CLI opens an external editor file in its parent folder workspace. Only an

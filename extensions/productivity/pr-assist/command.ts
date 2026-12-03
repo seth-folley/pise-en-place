@@ -1,15 +1,22 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { diagnostic, parsePrUrl, preparePrAssist } from "./prepare.ts";
-import { assertPrAssistSkill, prAssistPrompt } from "./prompt.ts";
+import { assertPrAssistSkill, prAssistPrompt, type OrcaOrientation } from "./prompt.ts";
+import { captureAssistReview, createOrcaAssistTurn, orcaError, type OrcaDraft } from "./orca.ts";
 
 const help = `/pr — display the current branch's PR without starting an agent turn.
-/pr assist <https://github.com/OWNER/REPO/pull/NUMBER> — prepare read-only evidence, then start human-led orientation in this idle TUI/session/cwd.
+/pr assist <https://github.com/OWNER/REPO/pull/NUMBER> [--orca] — prepare read-only PR evidence, then start human-led orientation in this idle TUI/session/cwd.
 /pr --help | /pr assist --help
-Assist requires one explicit GitHub.com URL, authenticated gh, and the available/enabled pr-assist skill. No extra arguments or launch flag. Follow up normally to guide the scope. It never fetches, checks out, creates a worktree, runs tests, or mutates a PR. Evidence may be remote-only/partial and is retained in normal session history; there is no new cache or report.`;
+Assist requires one explicit GitHub.com URL, authenticated gh, and the available/enabled pr-assist skill. It never fetches (including lazy Git fetches), checks out, creates a worktree, runs tests, or mutates a PR. Evidence may be remote-only/partial and is retained in normal session history.
+Only --orca attempts to save one pinned local snapshot and open an ordinary Orca Review tab (not a split beside Pi; may open in a separate folder workspace). It needs matching local Git objects and Local Review in Orca Desktop. Up to three optional local reading notes may be saved before opening. If Orca is unavailable, orientation continues in chat.`;
 
 export function prArgumentCompletions(prefix: string) {
-	const options = ["assist", "--help", "assist --help"].filter(value => value.startsWith(prefix));
+	const trailingFlag = /^(assist\s+(\S+)\s+)(--?\w*)?$/.exec(prefix);
+	let options = ["assist", "--help", "assist --help"];
+	if (trailingFlag) {
+		try { parsePrUrl(trailingFlag[2]); options = [`${trailingFlag[1]}--orca`]; } catch { return null; }
+	}
+	options = options.filter(value => value.startsWith(prefix));
 	return options.length ? options.map(value => ({ value, label: value })) : null;
 }
 
@@ -17,8 +24,10 @@ export function prArgumentCompletions(prefix: string) {
 export function createPrAssistHandler(pi: ExtensionAPI, dependencies: {
 	prepare?: typeof preparePrAssist;
 	checkSkill?: typeof assertPrAssistSkill;
+	captureOrca?: typeof captureAssistReview;
 } = {}) {
-	type Request = { controller: AbortController; generation: number; sessionId: string; leaf: string | null; expired?: boolean };
+	type Request = { controller: AbortController; generation: number; sessionId: string; leaf: string | null; expired?: boolean; orca?: OrcaDraft };
+	const orcaTurn = createOrcaAssistTurn(pi);
 	let generation = 0, live = true, active: Request | undefined;
 	const dispatches = new Map<string, Request>();
 	function requestId(text: string): string | undefined {
@@ -35,7 +44,15 @@ export function createPrAssistHandler(pi: ExtensionAPI, dependencies: {
 		generation++;
 		active?.controller.abort();
 		for (const request of dispatches.values()) request.controller.abort();
+		dispatches.clear();
+		orcaTurn.clear();
 		active = undefined;
+	}
+	function currentUserRequestId(ctx: ExtensionContext) {
+		const entry = [...ctx.sessionManager.getBranch()].reverse().find(entry => entry.type === "message" && entry.message.role === "user");
+		if (entry?.type !== "message" || entry.message.role !== "user") return;
+		const content = entry.message.content;
+		return requestId(typeof content === "string" ? content : content.map(part => part.type === "text" ? part.text : "").join("\n"));
 	}
 	pi.on("session_shutdown", () => { live = false; invalidate(); });
 	pi.on("session_start", () => { live = true; invalidate(); });
@@ -52,6 +69,7 @@ export function createPrAssistHandler(pi: ExtensionAPI, dependencies: {
 		if (!owns(dispatches.get(id), ctx) || !ctx.isIdle() || ctx.hasPendingMessages()) return { action: "handled" };
 	});
 	pi.on("before_agent_start", (event, ctx) => {
+		orcaTurn.clear();
 		if (event.messageType !== "user") return;
 		const id = requestId(event.prompt);
 		if (!id) return;
@@ -60,8 +78,12 @@ export function createPrAssistHandler(pi: ExtensionAPI, dependencies: {
 		if (!owns(request, ctx) || !event.prompt.startsWith('<skill name="pr-assist" ')) {
 			ctx.ui.notify("PR assistance request cancelled: its session changed or skill expansion was unavailable. Retry explicitly.", "error");
 			ctx.abort();
+		} else if (request?.orca) {
+			orcaTurn.start(request.orca, request.controller.signal, current => live && request.generation === generation &&
+				current.sessionManager.getSessionId() === request.sessionId && currentUserRequestId(current) === id);
 		}
 	});
+	pi.on("agent_settled", (event, ctx) => orcaTurn.settle(event.aborted, ctx));
 	const checkSkill = dependencies.checkSkill ?? assertPrAssistSkill;
 	return async (args: string, ctx: ExtensionCommandContext): Promise<boolean> => {
 		const tokens = args.trim().split(/\s+/);
@@ -80,10 +102,12 @@ export function createPrAssistHandler(pi: ExtensionAPI, dependencies: {
 			return true;
 		}
 		try {
-			if (tokens.length !== 2 || tokens[1] === "--help") throw new Error("Usage: /pr assist <https://github.com/OWNER/REPO/pull/NUMBER> (exactly one URL).");
+			const withOrca = tokens.length === 3 && tokens[2] === "--orca";
+			if ((!withOrca && tokens.length !== 2) || tokens[1] === "--help") throw new Error("Usage: /pr assist <https://github.com/OWNER/REPO/pull/NUMBER> [--orca] (exactly one URL).");
 			const target = parsePrUrl(tokens[1]);
 			if (!live || active || !ctx.isIdle() || ctx.hasPendingMessages()) throw new Error("PR assistance requires an idle agent, no pending messages, and no existing preparation.");
 			generation++;
+			orcaTurn.clear();
 			for (const previous of dispatches.values()) previous.controller.abort();
 			dispatches.clear();
 			request = { controller: new AbortController(), generation, sessionId: ctx.sessionManager.getSessionId(), leaf: ctx.sessionManager.getLeafId() };
@@ -97,8 +121,22 @@ export function createPrAssistHandler(pi: ExtensionAPI, dependencies: {
 			if (!ready()) return true;
 			await checkSkill(pi, ctx, request.controller.signal); // Skill/policy may have changed while subprocesses were running.
 			if (!ready()) return true;
+			let orca: OrcaOrientation | undefined;
+			if (withOrca) {
+				// Required chat preparation keeps its deadline; the optional capture has a separate short timeout.
+				clearTimeout(deadline);
+				deadline = undefined;
+				try {
+					request.orca = await (dependencies.captureOrca ?? captureAssistReview)(pi.exec, ctx.cwd, prepared, request.controller.signal);
+					orca = { diffId: request.orca.snapshot.diffId, revision: request.orca.snapshot.revision! };
+				} catch (error) { orca = { limitation: `Orca Review snapshot unavailable: ${orcaError(error)}` }; }
+				if (!ready()) return true;
+				await checkSkill(pi, ctx, request.controller.signal);
+				if (!ready()) return true;
+				if ("limitation" in orca) ctx.ui.notify(orca.limitation, "warning");
+			}
 			const id = randomUUID();
-			const prompt = prAssistPrompt(prepared).replace("/skill:pr-assist ", `/skill:pr-assist <!-- pise-pr-assist:${id} -->\n`);
+			const prompt = prAssistPrompt(prepared, orca).replace("/skill:pr-assist ", `/skill:pr-assist <!-- pise-pr-assist:${id} -->\n`);
 			dispatches.set(id, request);
 			ctx.ui.notify("Requesting PR orientation in this session…", "info");
 			// Returns void; asynchronous send failures are reported by Pi's extension error channel.

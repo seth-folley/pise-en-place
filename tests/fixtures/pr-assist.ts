@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { inspectionGitArgs, type PreparedPrAssist, type ProcessRunner } from "../../extensions/productivity/pr-assist/prepare.ts";
+import type { Snapshot } from "../../orca/plugins/orca-review/review-format.mts";
 
 export const baseSha = "a".repeat(40), headSha = "b".repeat(40), mergeSha = "c".repeat(40);
 export const target = { owner: "example", repo: "app", number: 42, url: "https://github.com/example/app/pull/42" };
@@ -16,6 +17,12 @@ export function prepared(): PreparedPrAssist {
 		base: { repository: "example/app", ref: "main", sha: baseSha }, head: { repository: "contributor/app", ref: "feature", sha: headSha } },
 		files: [{ path: "src/file-0.ts", status: "modified", additions: 2, deletions: 1 }], fileCoverage: { complete: true, returned: 1, total: 1 },
 		local: { mode: "remote-only", reason: "Synthetic unrelated cwd" }, limitations: [] };
+}
+export const diffId = "d".repeat(64);
+export function pinnedSnapshot(): Snapshot {
+	return { version: 1, scope: "pr", diffId, capturedAt: "2026-01-01T00:00:00.000Z",
+		revision: { pr: target.url, base: baseSha, head: headSha, mergeBase: mergeSha }, comments: [],
+		files: [{ path: "src/file-0.ts", status: "M", patch: "diff --git a/src/file-0.ts b/src/file-0.ts\n--- a/src/file-0.ts\n+++ b/src/file-0.ts\n@@ -1,2 +1,2 @@\n context\n-before\n+after\n" }] };
 }
 export type Scenario = { metadata?: unknown[]; pages?: Record<number, unknown>; failures?: Record<string, string>; git?: Record<string, { stdout?: string; code?: number }> };
 export function fakeRunner(scenario: Scenario = {}) {

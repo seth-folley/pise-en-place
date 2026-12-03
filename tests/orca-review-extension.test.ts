@@ -1,6 +1,8 @@
 import type { ExecResult, ExtensionAPI, ExtensionCommandContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import orcaReview from "../extensions/productivity/orca-review.ts";
+import { captureAssistReview } from "../extensions/productivity/pr-assist/orca.ts";
+import { baseSha, headSha, mergeSha, pinnedSnapshot, prepared, target } from "./fixtures/pr-assist.ts";
 
 const cwd = "/checkout with spaces/subdir";
 const snapshotPath = "/home/Reviewer Account/.local/share/orca-review/worktrees/checkout-with-spaces-1234567890abcdef/unstaged-1234abcd.orca-review.json";
@@ -24,6 +26,37 @@ function setup() {
 			tool.execute("review", params, signal, undefined, { cwd } as ExtensionToolContext),
 	};
 }
+
+describe("pinned PR assist capture handoff", () => {
+	const worktree = { version: 1, worktreePath: "/checkout", gitCommonDir: "/checkout/.git", gitCommonDirId: "1:2:3" };
+	it("reuses prepared PR identity and full SHAs without another resolve or open", async () => {
+		const exec = vi.fn<ExtensionAPI["exec"]>().mockResolvedValue(result({ stdout: JSON.stringify({ worktree, snapshot: pinnedSnapshot() }) }));
+		const signal = new AbortController().signal;
+		expect(await captureAssistReview(exec, cwd, prepared(), signal)).toEqual({ worktree, snapshot: pinnedSnapshot() });
+		expect(exec).toHaveBeenCalledExactlyOnceWith("node", [expect.stringContaining("/capture.mts"), "--no-fetch", "--pinned-pr", target.url, baseSha, headSha],
+			expect.objectContaining({ cwd, signal }));
+	});
+
+	it.each([{ pr: "https://github.com/example/app/pull/43" }, { base: headSha }, { head: baseSha }, { mergeBase: headSha }])("rejects a snapshot with mismatched revisions or identity: %j", async mismatch => {
+		const snapshot = pinnedSnapshot();
+		snapshot.revision = { ...snapshot.revision!, ...mismatch };
+		const exec = vi.fn<ExtensionAPI["exec"]>().mockResolvedValue(result({ stdout: JSON.stringify({ worktree, snapshot }) }));
+		const evidence = prepared();
+		evidence.local = { ...evidence.local, mergeBase: mergeSha };
+		await expect(captureAssistReview(exec, cwd, evidence, new AbortController().signal)).rejects.toThrow("does not match the prepared PR identity");
+		expect(exec).toHaveBeenCalledTimes(1);
+	});
+
+	it("discards a late draft after cancellation", async () => {
+		const controller = new AbortController();
+		const exec = vi.fn<ExtensionAPI["exec"]>().mockImplementationOnce(async () => {
+			controller.abort();
+			return result({ stdout: JSON.stringify({ worktree, snapshot: pinnedSnapshot() }) });
+		});
+		await expect(captureAssistReview(exec, cwd, prepared(), controller.signal)).rejects.toThrow("canceled");
+		expect(exec).toHaveBeenCalledTimes(1);
+	});
+});
 
 describe("/orca-review and open_orca_review", () => {
 	it.each([

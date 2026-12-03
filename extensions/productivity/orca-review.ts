@@ -5,7 +5,7 @@ import { stripVTControlCharacters } from "node:util";
 import { Type, type Static } from "typebox";
 import { PISE_TOOL_NAMESPACE } from "../../src/shared/tool-namespace.ts";
 
-const captureScript = fileURLToPath(new URL("../../orca/plugins/orca-review/capture.mts", import.meta.url));
+export const captureReviewScript = fileURLToPath(new URL("../../orca/plugins/orca-review/capture.mts", import.meta.url));
 const usage = "Usage: /orca-review [--unstaged | --staged | --base <ref> | --pr <number-or-GitHub-URL>]\nDefault: unstaged tracked edits in this worktree.";
 const flags = ["--unstaged", "--staged", "--base", "--pr", "--help"];
 
@@ -54,12 +54,21 @@ function openError(result: ExecResult): string | undefined {
 	return result.stderr.trim() || result.stdout.trim() || "Check that the Orca CLI is installed and Orca Desktop is running with Local Review approved and enabled.";
 }
 
+export async function openReviewSnapshot(exec: ExtensionAPI["exec"], cwd: string, path: string, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) throw new Error("Opening the Review tab was canceled.");
+	const opened = await exec("orca", ["plugin", "open", "local.local-review", "--environment", "local", "--editor", path, "--json"],
+		{ cwd, signal, timeout: 15_000 });
+	if (signal?.aborted || opened.killed) throw new Error(signal?.aborted ? "Opening the Review tab was canceled; Orca may already have accepted the request." : "Opening the Review tab timed out; Orca may already have accepted the request.");
+	const error = openError(opened);
+	if (error !== undefined) throw new Error(error);
+}
+
 async function openReview(exec: ExtensionAPI["exec"], cwd: string, target: Target, signal?: AbortSignal): Promise<Result> {
 	let snapshotPath: string | undefined;
 	try {
 		const args = captureArgs(target);
 		if (signal?.aborted) throw new Error("Orca Review canceled.");
-		const capture = await exec("node", [captureScript, ...args], { cwd, signal, timeout: 240_000 });
+		const capture = await exec("node", [captureReviewScript, ...args], { cwd, signal, timeout: 240_000 });
 		if (capture.killed) throw new Error(signal?.aborted ? "Snapshot capture canceled." : "Snapshot capture timed out.");
 		if (capture.code !== 0) {
 			throw new Error(capture.stderr.trim() || "Could not capture review. Check that Node 22.18+ and Git are installed.");
@@ -69,12 +78,7 @@ async function openReview(exec: ExtensionAPI["exec"], cwd: string, target: Targe
 			throw new Error("Capture did not return an absolute review snapshot path.");
 		}
 		snapshotPath = path;
-		if (signal?.aborted) throw new Error("Opening the Review tab was canceled.");
-		const opened = await exec("orca", ["plugin", "open", "local.local-review", "--environment", "local", "--editor", path, "--json"],
-			{ cwd, signal, timeout: 15_000 });
-		if (opened.killed) throw new Error(signal?.aborted ? "Opening the Review tab was canceled." : "Opening the Review tab timed out.");
-		const error = openError(opened);
-		if (error !== undefined) throw new Error(error);
+		await openReviewSnapshot(exec, cwd, path, signal);
 		return { opened: true, snapshotPath };
 	} catch (error) {
 		return {
