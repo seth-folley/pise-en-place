@@ -8,7 +8,7 @@ const help = `/pr — display the current branch's PR without starting an agent 
 /pr assist <https://github.com/OWNER/REPO/pull/NUMBER> [--orca] — prepare read-only PR evidence, then start human-led orientation in this idle TUI/session/cwd.
 /pr --help | /pr assist --help
 Assist requires one explicit GitHub.com URL, authenticated gh, and the available/enabled pr-assist skill. It never fetches (including lazy Git fetches), checks out, creates a worktree, runs tests, or mutates a PR. Evidence may be remote-only/partial and is retained in normal session history.
-Only --orca attempts to save one pinned local snapshot and open an ordinary Orca Review tab (not a split beside Pi; may open in a separate folder workspace). It needs matching local Git objects and Local Review in Orca Desktop. Up to three optional local reading notes may be saved before opening. If Orca is unavailable, orientation continues in chat.`;
+Only --orca attempts to save one pinned local snapshot and open an ordinary Orca Review tab in the current worktree (not a split or a new project). It needs matching local Git objects, a Git-ignored tmp/orca-review/ or .tmp/orca-review/, and Local Review in Orca Desktop. Up to three optional local reading notes may be saved before opening. If Orca is unavailable, orientation continues in chat.`;
 
 export function prArgumentCompletions(prefix: string) {
 	const trailingFlag = /^(assist\s+(\S+)\s+)(--?\w*)?$/.exec(prefix);

@@ -9,8 +9,10 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { serializeSnapshot, type Snapshot } from './review-format.mts'
 
 export type Worktree = { version: 1; worktreePath: string; gitCommonDir: string; gitCommonDirId: string }
+export type PublishedReview = { snapshotPath: string; worktreeRoot?: string }
 const metadataName = 'worktree.json'
 const metadataLimit = 64 * 1024
+const worktreeReviewParents = ['tmp', '.tmp']
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
 const alreadyExists = (error: unknown) => (error as NodeJS.ErrnoException).code === 'EEXIST'
 
@@ -137,22 +139,75 @@ export function storageDirectory(worktree: Worktree, { home = homedir(), create 
   return directory
 }
 
-export function publishSnapshot(worktree: Worktree, snapshot: Snapshot): string {
+function assertWorktreeUnchanged(worktree: Worktree) {
   if (realpathSync(worktree.worktreePath) !== worktree.worktreePath || gitDirectoryIdentity(worktree.gitCommonDir) !== worktree.gitCommonDirId) {
     throw new Error('The Git worktree changed since capture; snapshot was not saved.')
   }
-  const contents = serializeSnapshot(snapshot)
-  const directory = storageDirectory(worktree, { create: true })
-  if (!directory) throw new Error('Review storage became unavailable during capture.')
-  const path = join(directory, `${snapshot.scope}-${randomUUID().slice(0, 8)}.orca-review.json`)
+}
+
+function snapshotPaths(directory: string, scope: Snapshot['scope']) {
+  return {
+    path: join(directory, `${scope}-${randomUUID().slice(0, 8)}.orca-review.json`),
+    temp: join(directory, `.review-${randomUUID()}.tmp`),
+  }
+}
+
+function writeSnapshot({ path, temp }: ReturnType<typeof snapshotPaths>, contents: string) {
   // Publish a complete new file; never replace a review an editor could already hold.
-  const temp = join(directory, `.review-${randomUUID()}.tmp`)
   writeFileSync(temp, contents, { flag: 'wx', mode: 0o600 })
   try { linkSync(temp, path) } finally { unlinkSync(temp) }
   return path
 }
 
-// Orca's CLI opens an external editor file in its parent folder workspace. Only an
+function publishPrivateSnapshot(worktree: Worktree, snapshot: Snapshot): string {
+  assertWorktreeUnchanged(worktree)
+  const contents = serializeSnapshot(snapshot)
+  const directory = storageDirectory(worktree, { create: true })
+  if (!directory) throw new Error('Review storage became unavailable during capture.')
+  return writeSnapshot(snapshotPaths(directory, snapshot.scope), contents)
+}
+
+function gitIgnores(worktreePath: string, path: string) {
+  try {
+    execFileSync('git', ['--no-lazy-fetch', '--no-optional-locks', '--no-replace-objects', '-c', 'core.fsmonitor=false',
+      'check-ignore', '--quiet', '--', relative(worktreePath, path)], {
+      cwd: worktreePath, timeout: 1_000, stdio: 'ignore',
+    })
+    return true
+  } catch {
+    // A failed or unsupported check does not prove this path is ignored.
+    return false
+  }
+}
+
+/** Save a review for an explicitly targeted workspace without changing Git ignore rules. */
+export function publishWorktreeSnapshot(worktree: Worktree, snapshot: Snapshot): string | undefined {
+  assertWorktreeUnchanged(worktree)
+  if (!trustedAncestry(worktree.worktreePath)) return
+  for (const name of worktreeReviewParents) {
+    const parent = join(worktree.worktreePath, name)
+    const directory = join(parent, 'orca-review')
+    try {
+      // Check existing components before asking Git about a path that could traverse a symlink.
+      if (managedDirectory(parent, false, false)) managedDirectory(directory, false, true)
+    } catch { continue }
+    const paths = snapshotPaths(directory, snapshot.scope)
+    // Check the exact paths, not just the directory: Git can unignore individual files.
+    if (!gitIgnores(worktree.worktreePath, paths.path) || !gitIgnores(worktree.worktreePath, paths.temp)) continue
+    const contents = serializeSnapshot(snapshot)
+    managedDirectory(parent, true, false)
+    managedDirectory(directory, true, true)
+    return writeSnapshot(paths, contents)
+  }
+}
+
+export function publishReviewSnapshot(worktree: Worktree, snapshot: Snapshot): PublishedReview {
+  const snapshotPath = publishWorktreeSnapshot(worktree, snapshot)
+  return snapshotPath ? { snapshotPath, worktreeRoot: worktree.worktreePath }
+    : { snapshotPath: publishPrivateSnapshot(worktree, snapshot) }
+}
+
+// Older captures, or manually opened external files, open in their parent folder workspace. Only an
 // exact, verified storage directory can stand in for its originating Git worktree.
 export function worktreeForStorageFolder(directory: string, home = homedir()) {
   if (dirname(directory) !== storageRoot(home) || !checkStorageDirectory(directory, false)) return
@@ -168,8 +223,10 @@ export function savedReviewDirectories(worktree: Worktree, home = homedir()) {
   const directories: string[] = []
   const storage = storageDirectory(worktree, { home })
   if (storage) directories.push(storage)
-  const legacy = join(worktree.worktreePath, '.tmp', 'orca-review')
-  // Legacy locations need not have private modes, but must not redirect elsewhere.
-  if (trustedAncestry(legacy) && realpathSync(legacy) === legacy) directories.push(legacy)
+  for (const name of worktreeReviewParents) {
+    const directory = join(worktree.worktreePath, name, 'orca-review')
+    // Legacy locations need not have private modes, but must not redirect elsewhere.
+    if (trustedAncestry(directory) && realpathSync(directory) === directory) directories.push(directory)
+  }
   return directories
 }

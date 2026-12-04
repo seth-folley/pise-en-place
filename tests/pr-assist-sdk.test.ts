@@ -16,14 +16,14 @@ import { skillBlockingSessionChangedEvent } from "../src/shared/skill-blocking-s
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; }
-type OrcaFixture = { steps?: ToolCall[][]; openError?: string; captureError?: string };
+type OrcaFixture = { steps?: ToolCall[][]; openError?: string; captureError?: string; noIgnore?: boolean; pluginUnavailable?: boolean };
 async function fixture(options: { disabled?: boolean; missing?: boolean; unreadable?: boolean; noAuth?: boolean; prepare?: typeof preparePrAssist; context?: boolean; inputDelay?: { enter: () => void; promise: Promise<void> }; orca?: OrcaFixture } = {}) {
 	const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "pr-assist-sdk-")));
 	cleanup.push(() => rm(root, { recursive: true, force: true }));
 	const agentDir = path.join(root, "agent"), cwd = path.join(root, "project"); await mkdir(agentDir); await mkdir(cwd);
 	vi.stubEnv("HOME", root); vi.stubEnv("PI_CODING_AGENT_DIR", agentDir); vi.stubEnv("PI_OFFLINE", "1");
 	for (const key of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_IDENTITY_TOKEN_FILE"]) vi.stubEnv(key, "");
-	const cli = await createAssistCliFixture(root, { git: options.disabled ? {
+	const cli = await createAssistCliFixture(root, { ignoredReviewParent: options.orca && !options.orca.noIgnore ? "tmp" : undefined, git: options.disabled ? {
 		"rev-parse --show-toplevel": { stdout: cwd }, "config --get remote.origin.url": { stdout: "git@github.com:example/app.git" },
 	} : {} });
 	for (const [key, value] of Object.entries(cli.env)) vi.stubEnv(key, value);
@@ -33,13 +33,18 @@ async function fixture(options: { disabled?: boolean; missing?: boolean; unreada
 	if (options.orca) {
 		await mkdir(gitCommonDir);
 		await writeFile(path.join(root, "bin", "orca"), `#!${process.execPath}
-const fs = require('node:fs');
+const fs = require('node:fs'), path = require('node:path');
 const args = process.argv.slice(2);
-const snapshotPath = args[args.indexOf('--editor') + 1];
-fs.appendFileSync(${JSON.stringify(openLog)}, JSON.stringify({ args, snapshotPath, snapshot: JSON.parse(fs.readFileSync(snapshotPath, 'utf8')) })+'\\n');
-const error = ${JSON.stringify(options.orca.openError ?? null)};
-console.log(JSON.stringify(error ? { ok: false, error: { message: error } } : { ok: true, result: { kind: 'editor', filePath: snapshotPath } }));
-process.exitCode = error ? 1 : 0;
+if (args.slice(0, 2).join(' ') === 'plugin list') {
+ console.log(JSON.stringify({ ok: true, result: { plugins: [{ pluginKey: 'local.local-review', status: ${JSON.stringify(options.orca.pluginUnavailable ? "disabled" : "idle")} }] } }));
+} else {
+ if (args.slice(0, 2).join(' ') !== 'file open') throw new Error('Unexpected Orca command');
+ const snapshotPath = path.resolve(args[args.indexOf('--path') + 1]);
+ fs.appendFileSync(${JSON.stringify(openLog)}, JSON.stringify({ args, snapshotPath, snapshot: JSON.parse(fs.readFileSync(snapshotPath, 'utf8')) })+'\\n');
+ const error = ${JSON.stringify(options.orca.openError ?? null)};
+ console.log(JSON.stringify(error ? { ok: false, error: { message: error } } : { ok: true, result: { opened: true } }));
+ process.exitCode = error ? 1 : 0;
+}
 `, { mode: 0o700 });
 	}
 	if (options.disabled) await writeFile(path.join(agentDir, "settings.json"), JSON.stringify({ contextFileFilter: { projects: { "github.com:example/app": { skills: { ignore: ["pr-assist"] } } } } }));
@@ -142,7 +147,8 @@ it("uses the exact pinned snapshot in one orientation, validates notes, and open
 	expect(f.captures()).toBe(1);
 	const [open, ...duplicates] = await f.readOpens();
 	expect(duplicates).toEqual([]);
-	expect(open.args).toEqual(["plugin", "open", "local.local-review", "--environment", "local", "--editor", open.snapshotPath, "--json"]);
+	expect(open.snapshotPath).toMatch(/\/tmp\/orca-review\/pr-[a-f0-9]{8}\.orca-review\.json$/);
+	expect(open.args).toEqual(["file", "open", "--path", path.relative(f.cwd, open.snapshotPath), "--worktree", `path:${f.cwd}`, "--focus", "--environment", "local", "--json"]);
 	expect(readSnapshot(JSON.stringify(open.snapshot))).toMatchObject({ ...pinnedSnapshot(), comments: [{ ...firstNote, author: "agent" }] });
 	await f.session.prompt("Follow-up under human direction.");
 	expect(f.toolLists.at(-1)).not.toContain(orcaAssistTool);
@@ -177,7 +183,7 @@ it("reports missing local objects and starts the normal chat orientation without
 }, 20_000);
 
 it.each([false, true])("keeps one saved snapshot and reports an optional Orca failure without another model turn (model omitted open: %s)", async omitOpen => {
-	const error = "Local Review requires approval.";
+	const error = "No worktree matches the selector.";
 	const f = await fixture({ orca: { openError: error, steps: omitOpen ? [] : [[orcaCall("open", { action: "open" })]] } });
 	await f.session.prompt(`/pr assist ${target.url} --orca`); await f.settled.promise;
 	expect(f.errors).toEqual([]);
@@ -189,6 +195,21 @@ it.each([false, true])("keeps one saved snapshot and reports an optional Orca fa
 	const status = (omitOpen ? f.notices : f.toolResults).join(" ");
 	expect(status).toContain(error);
 	expect(status).toContain(open.snapshotPath);
+}, 20_000);
+
+it.each([
+	[{ noIgnore: true }, "Saved privately without opening a separate project.", false],
+	[{ pluginUnavailable: true }, "must be approved and enabled", true],
+] as const)("keeps a snapshot without a tab when prerequisites are missing (%j)", async (orca, error, worktreeLocal) => {
+	const f = await fixture({ orca: { ...orca, steps: [[orcaCall("open", { action: "open", notes: [firstNote] })]] } });
+	await f.session.prompt(`/pr assist ${target.url} --orca`); await f.settled.promise;
+	expect(f.errors).toEqual([]);
+	expect(await f.readOpens()).toEqual([]);
+	const result = f.toolResults.map(text => JSON.parse(text)).find(value => value.snapshotPath);
+	expect(result).toMatchObject({ opened: false, error: expect.stringContaining(error) });
+	const store = worktreeLocal ? path.join(f.cwd, "tmp/orca-review") : path.join(path.dirname(f.cwd), ".local/share/orca-review/worktrees");
+	expect(result.snapshotPath.startsWith(store + path.sep)).toBe(true);
+	expect(readSnapshot(await readFile(result.snapshotPath, "utf8")).comments).toMatchObject([firstNote]);
 }, 20_000);
 
 it.each([{ missing: true }, { unreadable: true }, { disabled: true }])("fails closed for unavailable/disabled skills before PR queries (%j)", async options => {

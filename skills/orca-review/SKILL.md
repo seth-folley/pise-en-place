@@ -17,7 +17,7 @@ Orca Review is a pinned Git diff in Orca's **Review** tab. Inline threads are sa
 
 ## PR Assist with `--orca`
 
-`/pr assist <PR-URL> --orca` is a separate opt-in path: it supplies a pinned snapshot through the orientation workflow, then opens it as an ordinary Orca Review tab, not a split. Use only the supplied snapshot; do not run `open_orca_review`, recapture, or fetch (including lazy Git fetches) on this path. Only zero to three optional local reading notes on verified visible lines may be saved through the orientation before the editor opens. This is not a request for an audit or permission to edit an already-open review. If capture or open fails, continue chat orientation and report the precise limit and any saved path.
+`/pr assist <PR-URL> --orca` is a separate opt-in path: it supplies a pinned snapshot through the orientation workflow, then opens it as an ordinary Orca Review tab in the same worktree, not a split or a new project. Without a safe Git-ignored snapshot location inside the worktree, it saves privately and skips opening. Use only the supplied snapshot; do not run `open_orca_review`, recapture, or fetch (including lazy Git fetches) on this path. Only zero to three optional local reading notes on verified visible lines may be saved through the orientation before the editor opens. This is not a request for an audit or permission to edit an already-open review. If capture or open fails, continue chat orientation and report the precise limit and any saved path.
 
 ## Open or read the snapshot
 
@@ -26,11 +26,13 @@ For a new snapshot in the current Pi worktree, prefer `open_orca_review`. Pass `
 For a different worktree or when the tool is unavailable, use the shell fallback below. For the shell fallback and inline comments, resolve `plugin` to the absolute path of [`../../orca/plugins/orca-review`](../../orca/plugins/orca-review), relative to this skill. If this skill was copied on its own, locate the trusted package checkout or ask where it is installed. Do not run helper scripts from the PR under review. Run capture from the target worktree, not necessarily the package checkout. New snapshots are saved outside the checkout; no ignore rule is needed.
 
 ```sh
-review=$(node "$plugin/capture.mts" --pr "$pr") &&
-  orca plugin open local.local-review --environment local --editor "$review" --json
+root=$(git rev-parse --show-toplevel) &&
+  review=$(node "$plugin/capture.mts" --pr "$pr") &&
+  printf 'Snapshot saved: %s\n' "$review" &&
+  orca file open --path "$review" --worktree "path:$root" --focus --environment local --json
 ```
 
-For a local branch, replace `--pr "$pr"` with `--base "$base"`. Use `--staged` for staged edits or no capture arguments for unstaged tracked edits. If capture or opening the tab fails, report the reason. Do not approve or reinstall the trusted plugin automatically. See the [plugin README](../../orca/plugins/orca-review/README.md) for setup and limits.
+For a local branch, replace `--pr "$pr"` with `--base "$base"`. Use `--staged` for staged edits or no capture arguments for unstaged tracked edits. The worktree-scoped open refuses a private fallback outside the checkout rather than creating a folder workspace. If capture or opening fails, report the reason and any saved path. Do not approve or reinstall the trusted plugin automatically. See the [plugin README](../../orca/plugins/orca-review/README.md) for setup and limits.
 
 To find an existing snapshot without a path, run this read-only lookup from the target Git worktree, with `plugin` resolved as above:
 
@@ -42,7 +44,7 @@ node --input-type=module -e '
 ' "$plugin/worktree-storage.mts"
 ```
 
-Check only the returned directories: the exact worktree’s private folder under `~/.local/share/orca-review/worktrees/` and, if it exists, its legacy `.tmp/orca-review/` directory. Look for ordinary captured `<scope>-<8 hex digits>.orca-review.json` files. Do not follow links, search other worktrees’ folders, or guess if the lookup fails.
+Check only the returned directories: the exact worktree’s private folder under `~/.local/share/orca-review/worktrees/` and its `tmp/orca-review/` or `.tmp/orca-review/` directories, if present. Look for ordinary captured `<scope>-<8 hex digits>.orca-review.json` files. Do not follow links, search other worktrees’ folders, or guess if the lookup fails.
 
 Read the saved snapshot JSON: `revision` identifies the pinned commits, `files` contains the diff, and `comments` contains roots and replies. Use the pinned commit IDs, not the current worktree, for any source context you need to verify (`git show HEAD_SHA:PATH` or `git show MERGE_BASE_SHA:PATH`). A request to open the diff alone is not a request for a full audit; a request to make callouts authorizes a scoped review. If the user asks to discuss their comments, focus on those threads.
 

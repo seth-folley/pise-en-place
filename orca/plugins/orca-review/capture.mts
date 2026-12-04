@@ -4,7 +4,7 @@ import {
   commitPattern, githubPRPattern, githubRepoName, MAX_SNAPSHOT_BYTES, serializeSnapshot, splitGitDiff,
   type Revision, type Snapshot
 } from './review-format.mts'
-import { publishSnapshot, resolveWorktree } from './worktree-storage.mts'
+import { publishReviewSnapshot, resolveWorktree } from './worktree-storage.mts'
 
 type PinnedPr = { pr: string; base: string; head: string }
 type Capture = { scope: 'unstaged' | 'staged' } | { scope: 'branch'; base: string } |
@@ -105,7 +105,7 @@ function pinnedRevision(git: Git, { base, head, pr }: PinnedPr, fetchRemote?: st
   return { base, head, mergeBase: mergeBase(git, base, head), pr }
 }
 
-function capture(input: Capture): string {
+function capture(input: Capture, placementJson: boolean): string {
   const { scope } = input
   const pinned = scope === 'pr' ? input.pinned : undefined
   const gitOptions = ['--no-replace-objects', ...(pinned ? noFetchOptions : [])]
@@ -147,14 +147,20 @@ function capture(input: Capture): string {
     version: 1, diffId: diffId.update(output).digest('hex'), scope, capturedAt: new Date().toISOString(),
     ...(revision ? { revision } : {}), files: splitGitDiff(output), comments: []
   }
-  if (!pinned) return publishSnapshot(worktree, snapshot)
+  if (!pinned) {
+    const published = publishReviewSnapshot(worktree, snapshot)
+    return placementJson ? JSON.stringify(published) : published.snapshotPath
+  }
   // Do not publish an editable file until Pi has finished selecting its optional notes.
   const contents = serializeSnapshot(snapshot)
   return `{"worktree":${JSON.stringify(worktree)},"snapshot":${contents.trimEnd()}}`
 }
 
 try {
-  console.log(capture(parseArgs(process.argv.slice(2))))
+  const args = process.argv.slice(2)
+  // Pi needs the exact worktree root; bare shell capture still prints just the path.
+  const placementJson = args[0] === '--placement-json'
+  console.log(capture(parseArgs(placementJson ? args.slice(1) : args), placementJson))
 } catch (error) {
   const cause = error as Error & { stderr?: string; code?: string }
   const detail = cause.code === 'ENOBUFS' ? 'Command output exceeds the 1 MiB snapshot limit.'

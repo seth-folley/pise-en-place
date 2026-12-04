@@ -24,7 +24,7 @@ export function pinnedSnapshot(): Snapshot {
 		revision: { pr: target.url, base: baseSha, head: headSha, mergeBase: mergeSha }, comments: [],
 		files: [{ path: "src/file-0.ts", status: "M", patch: "diff --git a/src/file-0.ts b/src/file-0.ts\n--- a/src/file-0.ts\n+++ b/src/file-0.ts\n@@ -1,2 +1,2 @@\n context\n-before\n+after\n" }] };
 }
-export type Scenario = { metadata?: unknown[]; pages?: Record<number, unknown>; failures?: Record<string, string>; git?: Record<string, { stdout?: string; code?: number }> };
+export type Scenario = { metadata?: unknown[]; pages?: Record<number, unknown>; failures?: Record<string, string>; ignoredReviewParent?: "tmp" | ".tmp"; git?: Record<string, { stdout?: string; code?: number }> };
 export function fakeRunner(scenario: Scenario = {}) {
 	const calls: Array<{ command: string; args: string[]; cwd: string; signal: AbortSignal; timeout: number; maxBuffer: number }> = [];
 	let metadataReads = 0;
@@ -65,6 +65,9 @@ fs.appendFileSync(process.env.PISE_ASSIST_LOG,JSON.stringify({command,args,cwd:p
 function fail(text){ console.error(text); process.exit(1); }
 if(data.failures && data.failures[key]) fail(data.failures[key]);
 if(command==="git") {
+ if(args[0]===prefix[0] && args.length===prefix.length+4 && key.startsWith('check-ignore --quiet -- ')) {
+  process.exit(data.ignoredReviewParent && args.at(-1).startsWith(data.ignoredReviewParent+'/orca-review/') ? 0 : 1);
+ }
  const allowed=["rev-parse --show-toplevel","config --get remote.origin.url","remote get-url origin","config --get-regexp ^remote\\\\..*\\\\.(url|pushurl)$","rev-parse --verify HEAD","cat-file -e ${baseSha}^{commit}","cat-file -e ${headSha}^{commit}","merge-base ${baseSha} ${headSha}","status --porcelain=v1 --untracked-files=normal --ignore-submodules=none","ls-files -v -z"];
  if(!allowed.includes(key)) fail("UNEXPECTED_GIT_OPERATION: "+key);
  const value=data.git && data.git[key]; if(!value || value.code) fail("Synthetic unavailable Git state");

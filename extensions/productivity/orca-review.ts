@@ -1,8 +1,9 @@
 import type { ExecResult, ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { isAbsolute } from "node:path";
+import { isAbsolute, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { Type, type Static } from "typebox";
+import type { PublishedReview } from "../../orca/plugins/orca-review/worktree-storage.mts";
 import { PISE_TOOL_NAMESPACE } from "../../src/shared/tool-namespace.ts";
 
 export const captureReviewScript = fileURLToPath(new URL("../../orca/plugins/orca-review/capture.mts", import.meta.url));
@@ -46,21 +47,31 @@ function captureArgs({ staged, base, pr }: Target): string[] {
 	return staged ? ["--staged"] : [];
 }
 
-function openError(result: ExecResult): string | undefined {
-	let response: { ok?: unknown; error?: { message?: unknown } } | undefined;
+function orcaResult(result: ExecResult): unknown {
+	let response: { ok?: unknown; result?: unknown; error?: { message?: unknown } } | undefined;
 	try { response = JSON.parse(result.stdout); } catch { /* Some CLI errors are plain text. */ }
-	if (result.code === 0 && response?.ok === true) return undefined;
-	if (typeof response?.error?.message === "string") return response.error.message;
-	return result.stderr.trim() || result.stdout.trim() || "Check that the Orca CLI is installed and Orca Desktop is running with Local Review approved and enabled.";
+	if (result.code === 0 && response?.ok === true) return response.result;
+	if (typeof response?.error?.message === "string") throw new Error(response.error.message);
+	throw new Error(result.stderr.trim() || result.stdout.trim() || "Check that the Orca CLI is installed and Orca Desktop is running with Local Review approved and enabled.");
 }
 
-export async function openReviewSnapshot(exec: ExtensionAPI["exec"], cwd: string, path: string, signal?: AbortSignal): Promise<void> {
+export async function openPublishedReview(exec: ExtensionAPI["exec"], { snapshotPath, worktreeRoot: root }: PublishedReview, signal?: AbortSignal): Promise<void> {
 	if (signal?.aborted) throw new Error("Opening the Review tab was canceled.");
-	const opened = await exec("orca", ["plugin", "open", "local.local-review", "--environment", "local", "--editor", path, "--json"],
-		{ cwd, signal, timeout: 15_000 });
+	if (!root) throw new Error("No safe Git-ignored snapshot location in this worktree (tmp/orca-review/ or .tmp/orca-review/). Saved privately without opening a separate project.");
+	// The scoped file command cannot register an external folder. Check the plugin first
+	// so an unavailable custom editor doesn't silently open the snapshot as plain JSON.
+	const listed = await exec("orca", ["plugin", "list", "--environment", "local", "--json"], { cwd: root, signal, timeout: 5_000 });
+	if (signal?.aborted) throw new Error("Opening the Review tab was canceled.");
+	if (listed.killed) throw new Error("Checking the Local Review plugin timed out.");
+	const result = orcaResult(listed) as { plugins?: unknown } | undefined;
+	if (!Array.isArray(result?.plugins) || !result.plugins.some(plugin =>
+		plugin?.pluginKey === "local.local-review" && (plugin.status === "idle" || plugin.status === "running"))) {
+		throw new Error("The Local Review plugin must be approved and enabled in Orca Desktop.");
+	}
+	const args = ["file", "open", "--path", relative(root, snapshotPath), "--worktree", `path:${root}`, "--focus", "--environment", "local", "--json"];
+	const opened = await exec("orca", args, { cwd: root, signal, timeout: 15_000 });
 	if (signal?.aborted || opened.killed) throw new Error(signal?.aborted ? "Opening the Review tab was canceled; Orca may already have accepted the request." : "Opening the Review tab timed out; Orca may already have accepted the request.");
-	const error = openError(opened);
-	if (error !== undefined) throw new Error(error);
+	orcaResult(opened);
 }
 
 async function openReview(exec: ExtensionAPI["exec"], cwd: string, target: Target, signal?: AbortSignal): Promise<Result> {
@@ -68,17 +79,19 @@ async function openReview(exec: ExtensionAPI["exec"], cwd: string, target: Targe
 	try {
 		const args = captureArgs(target);
 		if (signal?.aborted) throw new Error("Orca Review canceled.");
-		const capture = await exec("node", [captureReviewScript, ...args], { cwd, signal, timeout: 240_000 });
+		const capture = await exec("node", [captureReviewScript, "--placement-json", ...args], { cwd, signal, timeout: 240_000 });
 		if (capture.killed) throw new Error(signal?.aborted ? "Snapshot capture canceled." : "Snapshot capture timed out.");
 		if (capture.code !== 0) {
 			throw new Error(capture.stderr.trim() || "Could not capture review. Check that Node 22.18+ and Git are installed.");
 		}
-		const path = capture.stdout.trim();
-		if (!isAbsolute(path) || !path.endsWith(".orca-review.json")) {
-			throw new Error("Capture did not return an absolute review snapshot path.");
+		let published: PublishedReview | undefined;
+		try { published = JSON.parse(capture.stdout); } catch { /* Validate the machine result below. */ }
+		if (typeof published?.snapshotPath !== "string" || !isAbsolute(published.snapshotPath) || !published.snapshotPath.endsWith(".orca-review.json") ||
+			(published.worktreeRoot !== undefined && (typeof published.worktreeRoot !== "string" || !isAbsolute(published.worktreeRoot)))) {
+			throw new Error("Capture did not return valid review snapshot placement.");
 		}
-		snapshotPath = path;
-		await openReviewSnapshot(exec, cwd, path, signal);
+		snapshotPath = published.snapshotPath;
+		await openPublishedReview(exec, published, signal);
 		return { opened: true, snapshotPath };
 	} catch (error) {
 		return {

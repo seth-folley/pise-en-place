@@ -35,6 +35,7 @@
 <a class="depth-3" href="#todos">/todos</a>
 <a class="depth-3" href="#context">/context</a>
 <a class="depth-3" href="#pr">/pr</a>
+<a class="depth-3" href="#orca-review">/orca-review</a>
 <a class="depth-3" href="#jira-worktree">/jira-worktree</a>
 <a class="depth-3" href="#share-local">/share-local</a>
 <a class="depth-3" href="#md">/md</a>
@@ -97,6 +98,10 @@
 <tr>
 <td><a href="#pr"><code>/pr</code></a></td>
 <td>Show the current branch&#39;s PR or start human-led PR assistance</td>
+</tr>
+<tr>
+<td><a href="#orca-review"><code>/orca-review</code></a></td>
+<td>Open a pinned Git diff in local Orca Desktop</td>
 </tr>
 <tr>
 <td><a href="#jira-worktree"><code>/jira-worktree</code></a></td>
@@ -362,7 +367,17 @@ pi --safety on "Initial assignment"
 <p>Local source is eligible only after repository/revision checks: clean exact head permits observed working-tree reads; dirty/different heads use Git objects; unrelated/missing/uncertain checkouts use remote evidence. Git inspection disables lazy fetching, replacement objects, FSMonitor, and optional locks; unsupported Git inspection falls back remotely. Revalidate local state before later reads.</p>
 <p>Required chat preparation has a 45-second deadline (15 seconds/8 MiB per subprocess). Reload/session replacement/tree navigation invalidates pending work; there is no idle-preparation Escape UI or automatic retry after cancelling a turn. Native asynchronous send/authentication failures appear through Pi&#39;s extension error channel; requesting orientation is not proof it succeeded. Normal session history retains requests/evidence; plain assist creates no local snapshot, cache, ledger, or report. There is no headless assistance entry point. See the <a href="pr-assist-implementation-plan.md#7-acceptance-and-validation">manual smoke checklist</a>.</p>
 <p>With <code>--orca</code>, Pi also attempts one short, no-fetch capture of the <strong>same PR identity, base and head</strong>, comparing its merge base to the head. It requires a matching GitHub fetch remote, a non-shallow checkout with the necessary local objects, Node 22.18+, and (to open the snapshot) Orca Desktop with the Local Review plugin approved and enabled. The chat orientation uses that exact diff, with zero to three optional reading notes on verified visible lines. Notes are saved with the new snapshot before opening, not appended to an existing editor. Chat references the saved notes in reading order and stops for your direction.</p>
-<p>Orca 1.4.287 opens this as an <strong>ordinary Review tab</strong>, not a split beside Pi. The private snapshot is outside the checkout, so Orca may open it in a separate folder workspace. If capture fails (including missing objects with lazy fetching disabled), chat continues with the limitation. If only opening fails, use the reported saved path to open the same snapshot without recapturing.</p>
+<p>Pi opens an <strong>ordinary Review tab in the same Orca worktree</strong>, not a split or a new project. It tries <code>tmp/orca-review/</code> first, then <code>.tmp/orca-review/</code>, and only writes there if the paths are safe and already ignored by Git. It never edits ignore rules. If neither location is suitable, Pi saves privately and reports the path without opening a tab. If capture or opening fails, chat orientation continues; use any reported saved path to <a href="../orca/plugins/orca-review/README.md#open-a-review-from-pi">open the same snapshot</a> without recapturing.</p>
+<h3 id="orca-review"><code>/orca-review</code><a class="anchor" href="#orca-review" aria-label="Link to this section">#</a></h3>
+<pre><code class="language-text">/orca-review
+/orca-review --staged
+/orca-review --base origin/main
+/orca-review --pr 123
+/orca-review --pr https://github.com/OWNER/REPO/pull/123
+/orca-review --help
+</code></pre>
+<p>Bare <code>/orca-review</code> captures <strong>unstaged tracked edits</strong> in Pi’s current Git worktree. <code>--base</code> compares local <code>HEAD</code> against the merge base with the named local ref or commit; <code>--pr</code> captures the published PR. Opening the tab does not start an audit, notify an agent, or post to GitHub. If the tab fails to open after capture, Pi reports the saved snapshot path.</p>
+<p>Requires the Orca CLI on <code>PATH</code>, Orca Desktop with the Local Review plugin approved and enabled, and Node 22.18+. Like <code>/pr assist --orca</code>, <code>/orca-review</code> and <code>open_orca_review</code> open in the originating Orca worktree. They save to <code>tmp/orca-review/</code> or <code>.tmp/orca-review/</code> only if Git already ignores the snapshot there. If neither is safe and ignored, the snapshot is saved privately under <code>~/.local/share/orca-review/worktrees/</code> and its path reported without opening a separate project. See <a href="../orca/plugins/orca-review/README.md">plugin setup, capture limits, and manual cleanup</a>.</p>
 <h3 id="jira-worktree"><code>/jira-worktree</code><a class="anchor" href="#jira-worktree" aria-label="Link to this section">#</a></h3>
 <pre><code class="language-text">/jira-worktree &lt;JIRA-KEY&gt; [--branch-suffix &lt;slug&gt;]
 /jira-worktree -h | --help

@@ -137,7 +137,9 @@ test.each(["branch", "pr"] as const)("finds captured %s reviews for toolbar noti
       base: "1".repeat(40), head: "2".repeat(40), mergeBase: "3".repeat(40),
       ...(scope === "pr" ? { pr: "https://github.com/example/sample/pull/9" } : {}),
     } };
-    await writeFile(join(env.root, ".tmp", "orca-review", `${scope}-1234abcd.orca-review.json`), serializeSnapshot(snapshot));
+    const storage = join(env.root, scope === "pr" ? "tmp" : ".tmp", "orca-review");
+    await mkdir(storage, { recursive: true });
+    await writeFile(join(storage, `${scope}-1234abcd.orca-review.json`), serializeSnapshot(snapshot));
     expect((await env.service.list(await reviewRef(snapshot))).agents.length).toBeGreaterThan(0);
   } finally {
     await env.cleanup();

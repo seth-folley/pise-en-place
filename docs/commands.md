@@ -354,7 +354,7 @@ Required chat preparation has a 45-second deadline (15 seconds/8 MiB per subproc
 
 With `--orca`, Pi also attempts one short, no-fetch capture of the **same PR identity, base and head**, comparing its merge base to the head. It requires a matching GitHub fetch remote, a non-shallow checkout with the necessary local objects, Node 22.18+, and (to open the snapshot) Orca Desktop with the Local Review plugin approved and enabled. The chat orientation uses that exact diff, with zero to three optional reading notes on verified visible lines. Notes are saved with the new snapshot before opening, not appended to an existing editor. Chat references the saved notes in reading order and stops for your direction.
 
-Orca 1.4.287 opens this as an **ordinary Review tab**, not a split beside Pi. The private snapshot is outside the checkout, so Orca may open it in a separate folder workspace. If capture fails (including missing objects with lazy fetching disabled), chat continues with the limitation. If only opening fails, use the reported saved path to [open the same snapshot](../orca/plugins/orca-review/README.md#open-a-review-from-pi) without recapturing.
+Pi opens an **ordinary Review tab in the same Orca worktree**, not a split or a new project. It tries `tmp/orca-review/` first, then `.tmp/orca-review/`, and only writes there if the paths are safe and already ignored by Git. It never edits ignore rules. If neither location is suitable, Pi saves privately and reports the path without opening a tab. If capture or opening fails, chat orientation continues; use any reported saved path to [open the same snapshot](../orca/plugins/orca-review/README.md#open-a-review-from-pi) without recapturing.
 
 ### `/orca-review`
 
@@ -370,7 +370,7 @@ Orca 1.4.287 opens this as an **ordinary Review tab**, not a split beside Pi. Th
 
 Bare `/orca-review` captures **unstaged tracked edits** in Pi’s current Git worktree. `--base` compares local `HEAD` against the merge base with the named local ref or commit; `--pr` captures the published PR. Opening the tab does not start an audit, notify an agent, or post to GitHub. If the tab fails to open after capture, Pi reports the saved snapshot path.
 
-Requires the Orca CLI on `PATH`, Orca Desktop with the Local Review plugin approved and enabled, and Node 22.18+. New snapshots go in a private per-worktree directory under `~/.local/share/orca-review/worktrees/`, not in the checkout. No Git ignore rule is needed, and existing `.tmp/orca-review/` snapshots still work in place. See [plugin setup, capture limits, and manual cleanup](../orca/plugins/orca-review/README.md).
+Requires the Orca CLI on `PATH`, Orca Desktop with the Local Review plugin approved and enabled, and Node 22.18+. Like `/pr assist --orca`, `/orca-review` and `open_orca_review` open in the originating Orca worktree. They save to `tmp/orca-review/` or `.tmp/orca-review/` only if Git already ignores the snapshot there. If neither is safe and ignored, the snapshot is saved privately under `~/.local/share/orca-review/worktrees/` and its path reported without opening a separate project. See [plugin setup, capture limits, and manual cleanup](../orca/plugins/orca-review/README.md).
 
 ### `/jira-worktree`
 

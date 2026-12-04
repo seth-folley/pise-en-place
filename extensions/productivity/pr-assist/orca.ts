@@ -4,8 +4,8 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { appendComment, diffRows, MAX_VISIBLE_DIFF_ROWS, readSnapshot, type Snapshot } from "../../../orca/plugins/orca-review/review-format.mts";
-import { publishSnapshot, type Worktree } from "../../../orca/plugins/orca-review/worktree-storage.mts";
-import { captureReviewScript, openReviewSnapshot } from "../orca-review.ts";
+import { publishReviewSnapshot, type Worktree } from "../../../orca/plugins/orca-review/worktree-storage.mts";
+import { captureReviewScript, openPublishedReview } from "../orca-review.ts";
 import { diagnostic, type PreparedPrAssist } from "./prepare.ts";
 
 export const orcaAssistTool = "pr_assist_orca";
@@ -75,7 +75,7 @@ function snapshotPage(snapshot: Snapshot, path: string | undefined, offset = 0):
 }
 
 /** Builds a new document in memory. No read/modify/write of a saved review, even on failure. */
-async function publishAssistReview(pi: ExtensionAPI, cwd: string, draft: OrcaDraft, notes: Note[], signal: AbortSignal): Promise<ReviewResult> {
+async function publishAssistReview(pi: ExtensionAPI, draft: OrcaDraft, notes: Note[], signal: AbortSignal): Promise<ReviewResult> {
 	const result: ReviewResult = { opened: false, notes: [], rejected: [] };
 	try {
 		signal.throwIfAborted();
@@ -90,8 +90,9 @@ async function publishAssistReview(pi: ExtensionAPI, cwd: string, draft: OrcaDra
 			} catch (error) { result.rejected.push(`Note ${index + 1}: ${orcaError(error)}`); }
 		}
 		signal.throwIfAborted();
-		result.snapshotPath = publishSnapshot(draft.worktree, snapshot);
-		await openReviewSnapshot(pi.exec, cwd, result.snapshotPath, signal);
+		const published = publishReviewSnapshot(draft.worktree, snapshot);
+		result.snapshotPath = published.snapshotPath;
+		await openPublishedReview(pi.exec, published, signal);
 		result.opened = true;
 	} catch (error) {
 		if (!result.snapshotPath) result.notes = [];
@@ -125,7 +126,7 @@ export function createOrcaAssistTurn(pi: ExtensionAPI) {
 		// Claim synchronously before any side effect, even if multiple model tool calls arrive together.
 		return current.finishing ??= Promise.resolve().then(() => {
 			if (!owns(current, ctx)) return { opened: false, notes: [], rejected: [], error: "Orca assist is no longer active in this orientation." };
-			return publishAssistReview(pi, ctx.cwd, current.draft, notes, bounded);
+			return publishAssistReview(pi, current.draft, notes, bounded);
 		});
 	}
 	const registerTool = () => pi.registerTool({

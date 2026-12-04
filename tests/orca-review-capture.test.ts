@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { readSnapshot, sameDiff } from "../orca/plugins/orca-review/review-format.mts";
+import { publishWorktreeSnapshot, resolveWorktree, savedReviewDirectories } from "../orca/plugins/orca-review/worktree-storage.mts";
+import { pinnedSnapshot } from "./fixtures/pr-assist.ts";
 
 const script = resolve("orca/plugins/orca-review/capture.mts");
 const demo = resolve("orca/plugins/orca-review/examples/demo.orca-review.json");
@@ -171,6 +173,55 @@ test("pinned capture refuses missing partial-clone blobs without even a lazy fet
   } finally { env.cleanup(); }
 });
 
+test("all captures use the branch's own ignored tmp tree, including linked worktrees and nested cwd", () => {
+  const env = fixture();
+  try {
+    env.put(".gitignore", "tmp/\n.tmp/\n");
+    env.commit("ignore scratch directories");
+    const linked = join(env.area, "Linked worktree");
+    env.git("worktree", "add", "--quiet", "--detach", linked);
+    const worktree = resolveWorktree(linked);
+    const snapshot = pinnedSnapshot();
+    const first = publishWorktreeSnapshot(worktree, snapshot)!;
+    const directory = join(linked, "tmp", "orca-review");
+    const nested = join(linked, "tmp", "nested");
+    mkdirSync(nested);
+    const second = capture(nested, [], env.cliEnv).path;
+    const { snapshotPath: third, worktreeRoot } = JSON.parse(command(nested, process.execPath, [script, "--placement-json", "--staged"], env.cliEnv));
+    expect([first, second, third].map(path => dirname(path))).toEqual([directory, directory, directory]);
+    expect(new Set([first, second, third]).size).toBe(3);
+    expect(worktreeRoot).toBe(linked);
+    expect(statSync(directory).mode & 0o777).toBe(0o700);
+    expect(statSync(first).mode & 0o777).toBe(0o600);
+    expect(readSnapshot(readFileSync(first, "utf8"))).toEqual(snapshot);
+    expect(savedReviewDirectories(worktree, env.home)).toEqual([directory]);
+    expect(command(linked, "git", ["status", "--porcelain", "--untracked-files=all"], env.cliEnv)).toBe("");
+    expect(existsSync(join(env.root, "tmp"))).toBe(false);
+    expect(existsSync(storageRoot(env.home))).toBe(false);
+  } finally { env.cleanup(); }
+});
+
+test("worktree storage skips unsafe paths and files not ignored by Git, then uses the safe .tmp fallback", () => {
+  const env = fixture();
+  try {
+    const worktree = resolveWorktree(env.root), snapshot = pinnedSnapshot();
+    env.put(".gitignore", "!/tmp/\n!/.tmp/\n");
+    expect(publishWorktreeSnapshot(worktree, snapshot)).toBeUndefined();
+    expect(existsSync(join(env.root, "tmp"))).toBe(false);
+    expect(existsSync(join(env.root, ".tmp"))).toBe(false);
+
+    // A rule that ignores only the final file would expose the temporary file.
+    env.put(".gitignore", "!/tmp/\n/.tmp/\n/tmp/orca-review/*.orca-review.json\n!/tmp/orca-review/.review-*.tmp\n");
+    expect(dirname(publishWorktreeSnapshot(worktree, snapshot)!)).toBe(join(env.root, ".tmp", "orca-review"));
+    expect(existsSync(join(env.root, "tmp"))).toBe(false);
+
+    symlinkSync(env.home, join(env.root, "tmp"), "dir");
+    env.put(".gitignore", "/tmp/\n/.tmp/\n");
+    expect(dirname(publishWorktreeSnapshot(worktree, snapshot)!)).toBe(join(env.root, ".tmp", "orca-review"));
+    expect(existsSync(join(env.home, "orca-review"))).toBe(false);
+  } finally { env.cleanup(); }
+});
+
 test("capture groups files by canonical checkout, leaves a tracked .tmp unchanged, and needs no ignore rule", () => {
   const env = fixture();
   try {
@@ -189,6 +240,9 @@ test("capture groups files by canonical checkout, leaves a tracked .tmp unchange
     const staged = capture(env.root, ["--staged"], env.cliEnv);
     const repeat = capture(env.root, [], env.cliEnv);
     const directory = dirname(unstaged.path);
+    const fallback = JSON.parse(command(env.root, process.execPath, [script, "--placement-json"], env.cliEnv));
+    expect(fallback).toEqual({ snapshotPath: expect.any(String) });
+    expect(dirname(fallback.snapshotPath)).toBe(directory);
     expect(dirname(directory)).toBe(storageRoot(env.home));
     const hash = createHash("sha256").update(env.root).digest("hex").slice(0, 16);
     expect(basename(directory)).toBe(`checkout-${hash}`);

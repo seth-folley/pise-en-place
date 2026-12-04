@@ -4,14 +4,20 @@ import orcaReview from "../extensions/productivity/orca-review.ts";
 import { captureAssistReview } from "../extensions/productivity/pr-assist/orca.ts";
 import { baseSha, headSha, mergeSha, pinnedSnapshot, prepared, target } from "./fixtures/pr-assist.ts";
 
-const cwd = "/checkout with spaces/subdir";
-const snapshotPath = "/home/Reviewer Account/.local/share/orca-review/worktrees/checkout-with-spaces-1234567890abcdef/unstaged-1234abcd.orca-review.json";
+const root = "/checkout with spaces", cwd = `${root}/subdir`;
+const relativePath = "tmp/orca-review/unstaged-1234abcd.orca-review.json";
+const snapshotPath = `${root}/${relativePath}`;
+const privatePath = "/home/Reviewer Account/.local/share/orca-review/worktrees/checkout-with-spaces-1234567890abcdef/unstaged-1234abcd.orca-review.json";
 const result = (extra: Partial<ExecResult> = {}): ExecResult => ({ stdout: "", stderr: "", code: 0, killed: false, ...extra });
+const captureOutput = (placement = { snapshotPath, worktreeRoot: root } as { snapshotPath: string; worktreeRoot?: string }) =>
+	result({ stdout: JSON.stringify(placement) });
+const pluginList = result({ stdout: '{"ok":true,"result":{"plugins":[{"pluginKey":"local.local-review","status":"idle"}]}}' });
 
-function setup() {
+function setup(placement?: { snapshotPath: string; worktreeRoot?: string }) {
 	const exec = vi.fn<ExtensionAPI["exec"]>()
-		.mockResolvedValueOnce(result({ stdout: `${snapshotPath}\n` }))
-		.mockResolvedValueOnce(result({ stdout: '{"ok":true,"result":{}}' }));
+		.mockResolvedValueOnce(captureOutput(placement))
+		.mockResolvedValueOnce(pluginList)
+		.mockResolvedValueOnce(result({ stdout: '{"ok":true,"result":{"opened":true}}' }));
 	const registerCommand = vi.fn<ExtensionAPI["registerCommand"]>();
 	const registerTool = vi.fn<ExtensionAPI["registerTool"]>();
 	orcaReview({ registerCommand, registerTool, exec } as unknown as ExtensionAPI);
@@ -77,11 +83,13 @@ describe("/orca-review and open_orca_review", () => {
 		expect(command.notify).toHaveBeenCalledWith(`Opened Orca Review: ${snapshotPath}`, "info");
 		expect(opened).toMatchObject({ isError: false, structuredContent: { opened: true, snapshotPath } });
 		for (const [fixture, callSignal] of [[command, undefined], [tool, signal]] as const) {
-			expect(fixture.exec).toHaveBeenCalledTimes(2);
-			expect(fixture.exec).toHaveBeenNthCalledWith(1, "node", [expect.stringMatching(/\/orca\/plugins\/orca-review\/capture\.mts$/), ...captureArgs],
+			expect(fixture.exec).toHaveBeenCalledTimes(3);
+			expect(fixture.exec).toHaveBeenNthCalledWith(1, "node", [expect.stringMatching(/\/orca\/plugins\/orca-review\/capture\.mts$/), "--placement-json", ...captureArgs],
 				expect.objectContaining({ cwd, signal: callSignal }));
-			expect(fixture.exec).toHaveBeenNthCalledWith(2, "orca", ["plugin", "open", "local.local-review", "--environment", "local", "--editor", snapshotPath, "--json"],
-				expect.objectContaining({ cwd, signal: callSignal }));
+			expect(fixture.exec).toHaveBeenNthCalledWith(2, "orca", ["plugin", "list", "--environment", "local", "--json"],
+				expect.objectContaining({ cwd: root, signal: callSignal }));
+			expect(fixture.exec).toHaveBeenNthCalledWith(3, "orca", ["file", "open", "--path", relativePath, "--worktree", `path:${root}`, "--focus", "--environment", "local", "--json"],
+				expect.objectContaining({ cwd: root, signal: callSignal }));
 		}
 	});
 
@@ -114,16 +122,26 @@ describe("/orca-review and open_orca_review", () => {
 		expect(s.exec).toHaveBeenCalledTimes(1);
 	});
 
+	it("returns the private fallback path without calling Orca from either entry point", async () => {
+		const command = setup({ snapshotPath: privatePath }), tool = setup({ snapshotPath: privatePath });
+		const error = expect.stringContaining("Saved privately without opening a separate project.");
+		await command.command("");
+		expect(command.notify).toHaveBeenCalledWith(expect.stringContaining(`Snapshot saved: ${privatePath}`), "error");
+		expect(await tool.call({})).toMatchObject({ isError: true, structuredContent: { opened: false, snapshotPath: privatePath, error } });
+		for (const fixture of [command, tool]) expect(fixture.exec).toHaveBeenCalledTimes(1);
+	});
+
 	it("keeps the snapshot path when Orca refuses to open it", async () => {
 		const s = setup();
-		const error = "Local Review requires approval.";
+		const error = "No worktree matches the selector.";
 		s.exec.mockReset()
-			.mockResolvedValueOnce(result({ stdout: snapshotPath }))
+			.mockResolvedValueOnce(captureOutput())
+			.mockResolvedValueOnce(pluginList)
 			.mockResolvedValueOnce(result({ code: 1, stdout: JSON.stringify({ ok: false, error: { message: error } }) }));
 		const failed = await s.call({});
 		expect(failed).toMatchObject({ isError: true, structuredContent: { opened: false, snapshotPath, error } });
 		expect(failed.content).toEqual([{ type: "text", text: `Could not open the Review tab: ${error}\nSnapshot saved: ${snapshotPath}` }]);
-		expect(s.exec).toHaveBeenCalledTimes(2);
+		expect(s.exec).toHaveBeenCalledTimes(3);
 	});
 
 	it("does not launch Orca after the tool was canceled during capture", async () => {
@@ -131,7 +149,7 @@ describe("/orca-review and open_orca_review", () => {
 		const abort = new AbortController();
 		s.exec.mockReset().mockImplementationOnce(async () => {
 			abort.abort();
-			return result({ stdout: snapshotPath });
+			return captureOutput();
 		});
 		expect(await s.call({}, abort.signal)).toMatchObject({ isError: true, structuredContent: { opened: false, snapshotPath } });
 		expect(s.exec).toHaveBeenCalledTimes(1);
